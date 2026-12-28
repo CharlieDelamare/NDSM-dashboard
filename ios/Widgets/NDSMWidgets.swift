@@ -68,7 +68,7 @@ struct NowWidget: Widget {
                 let e = await load()
                 // one picture a minute, so "in 6 min" stays right between loads
                 let start = Fmt.calendar.dateInterval(of: .minute, for: e.date)?.start ?? e.date
-                let later = e.ferries == nil ? [] : (1...40).map { m in
+                let later: [Entry] = e.ferries == nil ? [] : (1...40).map { m -> Entry in
                     var next = e
                     next.date = start.addingTimeInterval(Double(m) * 60)
                     return next
