@@ -185,6 +185,14 @@ The `icon` of a tile, speaker or music button is the name of a line icon:
 - Common emoji (💡 🛋️ 🎬 🔒 🌙 🔊 …) are swapped for the matching line icon automatically. Any other emoji is shown as it is.
 - To add another icon, copy its SVG contents from [lucide.dev](https://lucide.dev) into `ndsm_dashboard/public/icons.js`.
 
+**Air purifier tile** (Philips AirPurifier integration):
+```json
+{ "room": "Living room", "kind": "purifier", "entity": "fan.air_purifier", "name": "Air purifier", "icon": "wind",
+  "sensors": { "pm25": "sensor.air_purifier_pm2_5", "allergen": "sensor.air_purifier_indoor_allergen_index" } }
+```
+- **Warnings:** when the pre-filter needs cleaning, the main filter needs replacing, or the purifier reports a fault, the tile turns amber and the warning also shows on the screensaver and under the warning button. Filter warnings clear once the reminder is reset on the purifier.
+- **`alerts` (optional):** the entities are found from the fan's name (`sensor.air_purifier_pre_filter`, `sensor.air_purifier_nanoprotect_filter`, `event.air_purifier_notification`). If yours differ, set `{ "preFilter": "sensor.…", "filter": "sensor.…", "notification": "event.…" }`.
+
 **Washing machine tile**:
 ```json
 { "room": "Bathroom", "kind": "appliance", "name": "Washing machine", "icon": "washing-machine",
@@ -273,7 +281,7 @@ node server.js        # needs Node 18+
 docker build -t ndsm . && docker run -d --restart unless-stopped -p 8080:8080 -v $PWD/config.json:/app/config.json ndsm
 ```
 
-**Testing on a laptop:** `cd ndsm_dashboard && MOCK=1 node server.js` serves fake ferry and weather data, with the home controls in demo mode, at http://localhost:8080. Extra test switches: `MOCK_ALERT=1` adds a ferry disruption, `MOCK_FERRY_MINUTES=180` sets how far ahead the fake boats run, `DEMO_MUSIC_IDLE=1` starts with nothing playing.
+**Testing on a laptop:** `cd ndsm_dashboard && MOCK=1 node server.js` serves fake ferry and weather data, with the home controls in demo mode, at http://localhost:8080. Extra test switches: `MOCK_ALERT=1` adds a ferry disruption, `MOCK_FERRY_MINUTES=180` sets how far ahead the fake boats run, `DEMO_MUSIC_IDLE=1` starts with nothing playing, `DEMO_PURIFIER_FILTER=1` makes a purifier tile ask for its pre-filter to be cleaned.
 
 # Data sources
 
