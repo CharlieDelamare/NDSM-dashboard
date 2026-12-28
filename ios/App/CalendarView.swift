@@ -7,10 +7,10 @@ struct CalendarView: View {
         var first: String, last: String // days, "2026-12-28", both included
 
         init?(_ i: Int, _ j: JSON) {
-            isAllDay = j["allDay"].bool == true
-            func date(_ s: String?) -> Date? { isAllDay ? s.flatMap(Fmt.day(from:)) : Fmt.date(s) }
+            let allDay = j["allDay"].bool == true
+            func date(_ s: String?) -> Date? { allDay ? s.flatMap(Fmt.day(from:)) : Fmt.date(s) }
             guard let s = date(j["start"].string) else { return nil }
-            id = i; title = j["title"].text ?? "Busy"; location = j["location"].text
+            isAllDay = allDay; id = i; title = j["title"].text ?? "Busy"; location = j["location"].text
             start = s; end = date(j["end"].string) ?? s
             first = Fmt.day(s)
             // an event that ends at midnight (every all-day one does) isn't on the day after

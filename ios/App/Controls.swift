@@ -163,7 +163,9 @@ struct Progress: View {
 }
 
 struct Artwork: View {
-    var path: String?, symbol = "music.note", size: CGFloat
+    var path: String?
+    var symbol = "music.note"
+    var size: CGFloat
     var body: some View {
         ZStack {
             LinearGradient(colors: [C.tileOn, C.emeraldDeep.opacity(0.6)], startPoint: .topLeading, endPoint: .bottomTrailing)
