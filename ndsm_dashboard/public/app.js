@@ -426,8 +426,8 @@
   // full width, with the air readings; the modes are under press and hold
   function purifierTile(t, base) {
     const on = t.state === 'on', r = t.readings || {}, pm = purNum(r.pm25), iai = purNum(r.allergen);
-    const label = [purMode(t), pm != null ? `PM2.5 ${pm} ${r.pm25.unit || 'µg/m³'}` : '', iai != null ? `Allergen ${iai} · ${iaiLevel(iai)}` : ''].filter(Boolean).join(' · ');
-    return `<button class="tile wide-row adjustable${on ? ' on' : ''}${t.state === 'unavailable' ? ' unavailable' : ''}" ${base}>
+    const label = [t.problem ? t.problem.title : '', purMode(t), pm != null ? `PM2.5 ${pm} ${r.pm25.unit || 'µg/m³'}` : '', iai != null ? `Allergen ${iai} · ${iaiLevel(iai)}` : ''].filter(Boolean).join(' · ');
+    return `<button class="tile wide-row adjustable${on ? ' on' : ''}${t.problem ? ' warn' : ''}${t.state === 'unavailable' ? ' unavailable' : ''}" ${base}>
       <div class="ic">${itemIcon(t)}</div><div><div class="nm">${esc(t.name)}</div><div class="st">${esc(label)}</div></div></button>`;
   }
   function openPurifier(t) {
@@ -435,6 +435,7 @@
     $('ls-card').innerHTML = `
       <div class="ls-head"><div><div class="ls-name">${esc(t.name)}</div><div class="ls-state" id="ls-state"></div></div>
         <button class="ls-power" id="ls-power" aria-label="On or off">${icon('power')}</button></div>
+      <div id="pur-problem"></div>
       <div class="pur-read" id="pur-read"></div>
       ${(t.attributes.preset_modes || []).length ? `<div class="ls-label">Mode</div><div class="ls-effects" id="pur-modes"></div>` : ''}`;
     updateSheetHead();
@@ -444,6 +445,7 @@
     const on = t.state === 'on', r = t.readings || {}, pm = purNum(r.pm25), iai = purNum(r.allergen);
     $('ls-state').textContent = purMode(t);
     $('ls-power').classList.toggle('on', on);
+    $('pur-problem').innerHTML = t.problem ? `<div class="pr-err">${icon('triangle-alert')}<div>${esc(t.problem.title)}<br>${esc(t.problem.sub)}</div></div>` : '';
     $('pur-read').innerHTML = [pm != null ? `<div><b>${pm}</b><span>PM2.5 ${esc(r.pm25.unit || 'µg/m³')}</span></div>` : '',
       iai != null ? `<div><b>${iai}</b><span>Allergen index · ${iaiLevel(iai)}</span></div>` : ''].join('');
     if ($('pur-modes')) $('pur-modes').innerHTML = (t.attributes.preset_modes || []).map((m) =>
@@ -612,7 +614,10 @@
       const unavailable = st === 'unavailable' ? ' unavailable' : '';
       const base = `data-entity="${esc(t.entity)}" data-kind="${kind}"`;
       if (kind === 'appliance') { const a = applianceTile(t, base); if (a.alert) alerts.push(a.alert); alerts.push(...(a.extra || [])); if (a.running) running.push(a.running); return a.html; }
-      if (kind === 'purifier') return purifierTile(t, base);
+      if (kind === 'purifier') {
+        if (t.problem) alerts.push({ name: t.name, icon: 'wind', warn: `${t.name}: ${t.problem.title.toLowerCase()}`, sub: t.problem.sub });
+        return purifierTile(t, base);
+      }
       if (kind === 'climate') {
         const target = t.attributes.temperature ?? '--';
         const cur = t.attributes.current_temperature;
