@@ -55,7 +55,7 @@ struct RoomWidget: Widget {
 struct NowWidget: Widget {
     struct Entry: TimelineEntry {
         var date: Date
-        var ferries: Ferries?, weather: Weather?, home: Home?, towardsHome: Bool, message: String?
+        var ferries: Ferries? = nil, weather: Weather? = nil, home: Home? = nil, towardsHome: Bool, message: String? = nil
     }
 
     struct Provider: TimelineProvider {
