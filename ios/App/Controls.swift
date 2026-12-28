@@ -141,7 +141,7 @@ struct ColourWheel: View {
                 .onChanged { g in
                     let dx = g.location.x - r, dy = g.location.y - r
                     let angle = (atan2(dx, -dy) * 180 / .pi + 360).truncatingRemainder(dividingBy: 360)
-                    let p = (h: angle.rounded(), s: (min(1, hypot(dx, dy) / r) * 100).rounded())
+                    let p = (h: Double(angle.rounded()), s: Double((min(1, hypot(dx, dy) / r) * 100).rounded()))
                     dragging = p
                     onPick(p.h, p.s)
                 }

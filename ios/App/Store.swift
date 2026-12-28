@@ -106,7 +106,8 @@ final class Store {
     private var wantedScene: (room: String, id: Int, until: Date)?
     private var wantedVolume: [String: (value: Double, until: Date)] = [:]
     private var raw: Home?
-    private var sending = 0, sent = 0
+    private var sending = 0
+    private var sent = 0
     private static let patience: TimeInterval = 6
 
     private func receive(_ j: JSON) {
@@ -251,7 +252,8 @@ final class Store {
             adjustBusy = false
         }
     }
-    private var adjusting: JSON?, adjustBusy = false
+    private var adjusting: JSON?
+    private var adjustBusy = false
 
     func setRoom(_ room: String, on: Bool) {
         for t in home?.lights(in: room) ?? [] where t.isAvailable { want(t.entity, on ? "on" : "off") }
@@ -338,7 +340,7 @@ final class Store {
     struct Alert: Identifiable, Equatable {
         enum Level { case warning, offline, done, info }
         var id: String { title + sub }
-        var level: Level, symbol: String, title: String, sub = "", fraction: Double?
+        var level: Level, symbol: String, title: String, sub = "", fraction: Double? = nil
     }
     private var offlineSince: [String: (at: Date, name: String)] = [:]
     private func noticeOffline() {
@@ -405,7 +407,7 @@ final class Store {
         guard let name = UserDefaults.standard.string(forKey: "screen") else { return }
         Task {
             while home == nil || config.isNull { try? await Task.sleep(for: .milliseconds(200)) }
-            func tile(_ kind: Tile.Kind) -> Sheet? { home?.tiles.first { $0.kind == kind }.map { .tile($0.id) } }
+            @MainActor func tile(_ kind: Tile.Kind) -> Sheet? { home?.tiles.first { $0.kind == kind }.map { .tile($0.id) } }
             switch name {
             case "music": tab = .music
             case "now": tab = .now
