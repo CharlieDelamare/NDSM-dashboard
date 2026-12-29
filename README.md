@@ -17,6 +17,7 @@ A full-screen dashboard for a wall-mounted iPad, laid out for the **iPad Pro 12.
   - **Search:** tap the search bar (or the empty cover when nothing's playing) to search Music Assistant (artists, albums, playlists, songs) or pick something you played before, choose the speakers, and it plays. It switches to the new song straight away while the speakers catch up. **+** adds a song to the queue instead.
   - **Now playing:** album art, progress, what's up next, and a chip per speaker: tap one to add it to the group or take it out.
   - **Speakers:** at the bottom of the music panel, one volume bar per speaker (drag anywhere on the bar), and the KEF's inputs (Wi-Fi, TV, optical...).
+  - **Visualizer:** the sparkle button beside the search bar puts a [music visualizer](#music-visualizer-on-the-projector) on the projector.
   - **Start buttons:** each one groups the speakers and starts a playlist through Music Assistant.
 - **Right, home controls**, grouped by room with Living room first. Tiles show their icon on top with the name and state below. This column also has the washing machine, whose tile turns green when the wash is done.
 - **Wi-Fi QR button** at the top right of the Home tile: guests scan it to join the Wi-Fi.
@@ -120,6 +121,21 @@ The same address works on a phone. Under 700 px wide the dashboard switches to a
 - **Tailscale** (recommended): install the **Tailscale** app in Home Assistant (Settings → Apps → store) and the Tailscale app on the phone, sign in to both with the same account. Then open `http://<pi's Tailscale name or 100.x address>:8080`. No router changes, and it works even if your internet provider doesn't give you a public IP address.
 - **The router's own VPN server** (for example Deco → More → VPN Server): works too, but needs a public IP address from your provider and usually dynamic DNS. Connect the VPN on the phone, then use the normal `http://<pi-ip>:8080`.
 
+## 5c. Music visualizer on the projector (optional)
+
+<a id="music-visualizer-on-the-projector"></a>A full-screen page, `/visualizer.html`, that moves with the music. It has four scenes (Silk, Halo, Drift and Horizon), coloured from the album art. Music Assistant sends the page the sound it's playing, with the moment each piece is heard, so there's no microphone and the picture follows the speakers.
+
+- [ ] In Music Assistant → Settings → Plugins → Add a plugin → **MilkDrop Visualizer**. Its own visuals aren't used, only its sound data.
+- [ ] Add a Music Assistant token in config.json: `musicAssistant` in the [config reference](#config-reference).
+- [ ] Switch the projector on (it needs Google Cast), then on the dashboard: Music → the sparkle button → **Show on projector**.
+- [ ] If the picture and the sound don't match, tap **Picture is late** or **Picture is early** in the same popup until they do.
+
+**It only follows music that Music Assistant plays** (anything started from the dashboard). Music sent straight from a phone to the speakers, or from the TV or record player, never passes through Music Assistant, so the page stays dim.
+
+**If Show on projector doesn't work**, open `http://<pi-ip>:8080/visualizer.html` in a web browser on the projector instead. It's opened with [DashCast](https://github.com/madmod/dashcast), a public Google Cast app that shows web pages; the projector loads that app from the internet, then the visualizer from the Pi.
+
+To try the scenes without music: `/visualizer.html?demo`. Add `?stats` to see the frame rate and sync.
+
 ## 6. Check it works
 
 - [ ] **Bottom right:** no red "mock data", "demo data" or error lines.
@@ -149,6 +165,7 @@ The same address works on a phone. Under 700 px wide the dashboard switches to a
 | `music` | Speakers, in display order (main speaker first). Each has `entity`, `name` and `icon`. Use the **Music Assistant** entity, so the dashboard shows and controls what Music Assistant plays. For the KEF, add `"sourceEntity"` with the **KEF Connector** entity: the input picker (Wi-Fi, Aux/Record player…) uses that one. Add `"secondary": true` to show a speaker as a slim volume row unless it's playing. Music started from a phone (Apple Music over AirPlay, Spotify Connect) isn't Music Assistant's, so the dashboard also looks at the speaker's own entity: `sourceEntity` by default, or list others in `"nowPlayingFrom"` (e.g. a HomePod's **Apple TV** integration entity). When one of those is playing and Music Assistant isn't, the panel shows that song ("via Apple Music") and play/pause, skip and volume go to it. |
 | *(Browse)* | Uses the Music Assistant speakers in `music`. "Recently played" lists what you started from the dashboard (kept in `recent.json` next to `config.json`). "Favourites" shows what you've hearted in Music Assistant (playlists, albums, artists, radio, songs). Below them are your Music Assistant playlists. The speakers you pick are remembered on the iPad. |
 | `musicAssistant` | Optional. `{ "url": "http://<pi-ip>:8095", "token": "…" }`. With a token (Music Assistant → Settings → Profile → Long-lived access tokens), Browse also shows your Apple Music recently played, stations (Stations for You, artist stations) and your own Apple Music playlists. Restart the app after changing it. |
+| `visualizer` | Optional. `{ "display": "Bedroom Projector", "url": "http://<pi-ip>:8080" }`: which Google Cast screen to use (left out: the first one with a picture) and the dashboard's address as that screen sees it (left out: worked out). `"castHost"` is the screen's IP address, if it isn't found by itself. The scene and timing you pick are kept in `visualizer.json` next to `config.json`. |
 | `musicStart` | Start-music buttons (Music Assistant): `{ "name": "Dinner", "media": "playlist name", "players": ["media_player.<kef>", "media_player.<bathroom>"], "volume": 0.3, "icon": "play" }`. The first player leads; the others join it. `media` is a playlist name as Music Assistant shows it (or a URI); leave it out to resume what was playing. Optional: `"type"` (`playlist`, `album`, `artist`, `track` or `radio`; default `playlist`) and `"radio": true` to keep playing similar music afterwards. |
 | `musicShortcuts` | Older alternative: buttons that run an iPad Shortcut, `{ "name": "button text", "shortcut": "exact Shortcut name", "icon": "play" }`. iPadOS asks for permission each time. |
 | `sourceLabels` | Friendly names for speaker inputs, e.g. `"analog": "Record player"`. Matching ignores upper and lower case. |
