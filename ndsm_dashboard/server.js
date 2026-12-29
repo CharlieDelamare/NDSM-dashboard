@@ -55,7 +55,7 @@ async function cached(key, ttlMs, fn) {
 
 async function getJSON(url, { timeout = 10000, ...opts } = {}) {
   const res = await fetch(url, { ...opts, signal: AbortSignal.timeout(timeout) });
-  if (!res.ok) throw new Error(`${res.status} from ${new URL(url).host}`);
+  if (!res.ok) throw Object.assign(new Error(`${res.status} from ${new URL(url).host}`), { status: res.status });
   return res.json();
 }
 
@@ -1162,7 +1162,11 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.
 const CALENDAR_PATH = path.join(path.dirname(CONFIG_PATH), 'calendar.json');
 let calendarPick = (() => { try { return JSON.parse(fs.readFileSync(CALENDAR_PATH, 'utf8')).entity || null; } catch { return null; } })();
 const calendarEntity = () => config.calendar?.entity || calendarPick;
-const haCalendars = () => cached('calendars', 30e3, () => haFetch('/api/calendars'));
+// Until the first calendar is added, Home Assistant has no calendar API at all and answers 404.
+const haCalendars = () => cached('calendars', 30e3, () => haFetch('/api/calendars').catch((e) => {
+  if (e.status === 404) return [];
+  throw e;
+}));
 
 // Home Assistant reads a remote calendar only once a day, so ask for a fresh copy when someone looks.
 let calendarRefreshed = { entity: null, t: 0 };

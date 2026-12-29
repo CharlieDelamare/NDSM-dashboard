@@ -24,7 +24,7 @@ struct NDSMApp: App {
 }
 
 struct RootView: View {
-    enum Tab: String { case home, music, now }
+    enum Tab: String { case now, music, home }
     @Environment(Store.self) private var store
 
     var body: some View {
@@ -67,9 +67,9 @@ struct RootView: View {
 
     private func phone(tab: Binding<Tab>) -> some View {
         TabView(selection: tab) {
-            HomeView().background(C.bg).tabItem { Label("Home", systemImage: "sofa") }.tag(Tab.home)
-            MusicView().background(C.bg).tabItem { Label("Music", systemImage: "music.note") }.tag(Tab.music)
             NowView().background(C.bg).tabItem { Label("Now", systemImage: "cloud.sun") }.tag(Tab.now)
+            MusicView().background(C.bg).tabItem { Label("Music", systemImage: "music.note") }.tag(Tab.music)
+            HomeView().background(C.bg).tabItem { Label("Home", systemImage: "sofa") }.tag(Tab.home)
         }
     }
 
