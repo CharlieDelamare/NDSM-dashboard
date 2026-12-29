@@ -1240,6 +1240,184 @@ function demoEvents() {
   ];
 }
 
+// ---------------------------------------------------------------- music visualizer (public/visualizer.html)
+// The page draws what Music Assistant plays, on the projector. Music Assistant's "MilkDrop Visualizer" plugin
+// streams the waveform and beats of any player, each stamped with the moment it's heard. The page reaches it
+// through us, so the token stays here. Nothing needs setting up in config.json; "visualizer" there can name
+// the screen ("display", its Google Cast name) and the dashboard's address as that screen sees it ("url").
+const viz = config.visualizer && typeof config.visualizer === 'object' ? config.visualizer : {};
+const VIZ_SCENES = ['auto', 'silk', 'halo', 'drift', 'horizon'];
+const VIZ_PATH = path.join(path.dirname(CONFIG_PATH), 'visualizer.json'); // scene and delay, chosen on the dashboard
+const vizSet = { scene: 'auto', delayMs: 0 };
+try { applyViz(JSON.parse(fs.readFileSync(VIZ_PATH, 'utf8'))); } catch { /* not set yet */ }
+function applyViz(v) {
+  if (VIZ_SCENES.includes(v.scene)) vizSet.scene = v.scene;
+  if (Number.isFinite(v.delayMs)) vizSet.delayMs = Math.min(3000, Math.max(-1000, Math.round(v.delayMs)));
+}
+// Music Assistant's id for a player: the queue it's playing (a group's leader), else the entity's unique id
+const maPlayerIds = new Map();
+async function maPlayerId(entity, attributes) {
+  if (attributes?.active_queue) return attributes.active_queue;
+  if (!maPlayerIds.has(entity)) maPlayerIds.set(entity, (await haWS({ type: 'config/entity_registry/get', entity_id: entity })).unique_id);
+  return maPlayerIds.get(entity);
+}
+// What the visualizer should follow: the first speaker in "music" that Music Assistant is playing on.
+async function vizState() {
+  const base = { build: BUILD, ...vizSet };
+  if (!HA_LIVE) return { ...base, player: null, playing: false, title: null, error: 'Demo data: open /visualizer.html?demo' };
+  if (!maDirect) return { ...base, player: null, playing: false, title: null, error: 'Needs a Music Assistant token: see "musicAssistant" in the README' };
+  return { ...base, ...(await cached('viz-now', 1500, async () => {
+    const states = await Promise.all(music.map((m) => haFetch('/api/states/' + m.entity).catch(() => null)));
+    const i = Math.max(0, states.findIndex((x) => x?.state === 'playing'));
+    const m = music[i], x = states[i], a = x?.attributes || {}, playing = x?.state === 'playing';
+    if (!m) return { player: null, playing: false, title: null };
+    if (a.entity_picture) artPaths.set(m.entity, a.entity_picture);
+    return { player: await maPlayerId(m.entity, a), playing, title: playing ? a.media_title || null : null, artist: a.media_artist || '',
+      art: playing && a.entity_picture ? `/api/art?entity=${encodeURIComponent(m.entity)}&v=${encodeURIComponent(a.media_title || '')}` : null };
+  })) };
+}
+// The page's websocket, passed on to Music Assistant's: we answer its login, then only carry bytes.
+function wsText(text) { // one websocket text frame, client to server (which must be masked)
+  const data = Buffer.from(text), mask = require('crypto').randomBytes(4);
+  const head = data.length < 126 ? Buffer.from([0x81, 0x80 | data.length]) : Buffer.from([0x81, 0x80 | 126, data.length >> 8, data.length & 255]);
+  return Buffer.concat([head, mask, data.map((b, i) => b ^ mask[i % 4])]);
+}
+function vizStream(req, socket, head) {
+  const url = new URL(req.url, 'http://x');
+  const refuse = (code, why) => { if (socket.writable) socket.end(`HTTP/1.1 ${code} ${why}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`); };
+  socket.on('error', () => socket.destroy());
+  if (url.pathname !== '/api/visualizer/stream') return refuse(404, 'Not Found');
+  // browsers let any site open a websocket; only our own page may use this one
+  let origin; try { origin = req.headers.origin && new URL(req.headers.origin).host; } catch { origin = '?'; }
+  if (origin && origin !== req.headers.host) return refuse(403, 'Forbidden');
+  if (!maDirect) return refuse(503, 'Service Unavailable');
+  const ma = new URL(String(maDirect.url || 'http://homeassistant.local:8095'));
+  const up = require(ma.protocol === 'https:' ? 'https' : 'http').request({
+    host: ma.hostname, port: ma.port || undefined, path: `/milkdrop_visualizer?player=${encodeURIComponent(url.searchParams.get('player') || '')}`,
+    headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': req.headers['sec-websocket-key'] || '' }, timeout: 10000,
+  });
+  up.on('timeout', () => up.destroy(new Error('timed out')));
+  up.on('error', (e) => { console.error('visualizer:', e.message); refuse(502, 'Bad Gateway'); });
+  up.on('response', (r) => { r.resume(); console.error('visualizer: Music Assistant answered', r.statusCode, '(is its MilkDrop Visualizer plugin on?)'); refuse(502, 'Bad Gateway'); });
+  up.on('upgrade', (r, ups, upHead) => {
+    ups.setTimeout(0);
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${r.headers['sec-websocket-accept']}\r\n\r\n`);
+    ups.write(wsText(JSON.stringify({ type: 'auth', token: maDirect.token })));
+    if (upHead.length) socket.write(upHead);
+    if (head.length) ups.write(head);
+    for (const x of [socket, ups]) x.setNoDelay(true);
+    ups.on('error', () => socket.destroy());
+    ups.on('close', () => socket.destroy()); socket.on('close', () => ups.destroy());
+    ups.pipe(socket); socket.pipe(ups);
+  });
+  socket.on('close', () => up.destroy());
+  up.end();
+}
+
+// Google Cast screens on the network, as Home Assistant sees them (it only lists the ones that are on).
+function castDevices(waitMs = 2500) {
+  return new Promise((resolve, reject) => {
+    const base = ha.url.replace(/\/$/, '').replace(/^http/, 'ws');
+    const ws = new WebSocket(base + (/\/core$/.test(base) ? '/websocket' : '/api/websocket')), found = new Map();
+    const end = (err) => { clearTimeout(timer); try { ws.close(); } catch { /* already closed */ } err ? reject(err) : resolve([...found.values()]); };
+    let timer = setTimeout(() => end(new Error('Home Assistant websocket timed out')), 8000);
+    ws.onerror = () => end(new Error('Home Assistant websocket failed'));
+    ws.onmessage = (ev) => {
+      const m = JSON.parse(ev.data);
+      if (m.type === 'auth_required') ws.send(JSON.stringify({ type: 'auth', access_token: ha.token }));
+      else if (m.type === 'auth_invalid') end(new Error('Home Assistant refused the token'));
+      else if (m.type === 'auth_ok') ws.send(JSON.stringify({ id: 1, type: 'zeroconf/subscribe_discovery' }));
+      else if (m.type === 'result' && !m.success) end(new Error(m.error?.message || 'Home Assistant said no'));
+      else if (m.type === 'result') { clearTimeout(timer); timer = setTimeout(end, waitMs); }
+      else if (m.type === 'event') for (const d of m.event.add || []) {
+        const ip = (d.ip_addresses || []).find((x) => /^\d+(\.\d+){3}$/.test(x));
+        if (/^_googlecast\._tcp/.test(d.type) && ip) found.set(d.name, { name: d.properties?.fn || d.name, ip, port: d.port || 8009, video: Boolean(Number(d.properties?.ca) & 1) });
+      }
+    };
+  });
+}
+async function vizDisplay() {
+  if (viz.castHost) return { name: viz.display || viz.castHost, ip: viz.castHost, port: 8009 };
+  // by name, else the first one with a picture (speakers such as the KEF are Cast devices too)
+  const d = (await castDevices()).find((x) => (viz.display ? x.name.toLowerCase() === String(viz.display).toLowerCase() : x.video));
+  if (!d) throw new Error(`${viz.display || 'The projector'} isn't on. Switch it on first.`);
+  return d;
+}
+// Google Cast's protocol: length-prefixed protobuf messages over TLS, each carrying a namespace and some JSON.
+const CAST_APP = '84912283'; // DashCast, a public Cast app that opens a web page
+const CAST_NS = 'urn:x-cast:com.madmod.dashcast';
+function castPack(ns, to, payload) {
+  const varint = (n) => { const o = []; while (n > 127) { o.push((n & 127) | 128); n >>>= 7; } return [...o, n]; };
+  const str = (field, v) => { const b = Buffer.from(v); return Buffer.concat([Buffer.from([(field << 3) | 2, ...varint(b.length)]), b]); };
+  const body = Buffer.concat([Buffer.from([8, 0]), str(2, 'sender-ndsm'), str(3, to), str(4, ns), Buffer.from([40, 0]), str(6, JSON.stringify(payload))]);
+  const len = Buffer.alloc(4); len.writeUInt32BE(body.length);
+  return Buffer.concat([len, body]);
+}
+function castUnpack(b) { // -> { 2: source, 3: destination, 4: namespace, 6: json }
+  const out = {}; let i = 0;
+  const varint = () => { let n = 0, k = 0, c; do { c = b[i++]; n += (c & 127) * 2 ** k; k += 7; } while (c & 128); return n; };
+  while (i < b.length) {
+    const tag = varint(), field = tag >>> 3;
+    if ((tag & 7) === 0) varint();
+    else if ((tag & 7) === 2) { const n = varint(); out[field] = b.toString('utf8', i, i + n); i += n; }
+    else break;
+  }
+  return out;
+}
+// Open a page on a Cast screen, or (url null) close ours if it's the one showing.
+function castPage({ ip, port }, pageUrl) {
+  return new Promise((resolve, reject) => {
+    // Cast devices sign their own certificates, so there's no authority to check them against
+    const s = require('tls').connect({ host: ip, port, rejectUnauthorized: false });
+    let buf = Buffer.alloc(0), finished = false, sent = false;
+    const timer = setTimeout(() => done(new Error('The projector took too long to answer')), 25000);
+    const done = (err) => { if (finished) return; finished = true; clearTimeout(timer); setTimeout(() => s.destroy(), err ? 0 : 800); err ? reject(err) : resolve(); };
+    const send = (ns, to, payload) => s.write(castPack(ns, to, payload));
+    const CONN = 'urn:x-cast:com.google.cast.tp.connection', RECV = 'urn:x-cast:com.google.cast.receiver', BEAT = 'urn:x-cast:com.google.cast.tp.heartbeat';
+    s.on('error', (e) => done(new Error("Can't reach the projector: " + e.message)));
+    s.on('close', () => done(new Error('The projector closed the connection')));
+    s.on('secureConnect', () => { send(CONN, 'receiver-0', { type: 'CONNECT' }); send(RECV, 'receiver-0', pageUrl ? { type: 'LAUNCH', appId: CAST_APP, requestId: 1 } : { type: 'GET_STATUS', requestId: 1 }); });
+    s.on('data', (d) => {
+      buf = Buffer.concat([buf, d]);
+      while (buf.length >= 4 && buf.length >= 4 + buf.readUInt32BE(0)) {
+        const n = buf.readUInt32BE(0), m = castUnpack(buf.subarray(4, 4 + n)); buf = buf.subarray(4 + n);
+        let p; try { p = JSON.parse(m[6]); } catch { continue; }
+        if (p.type === 'PING') send(BEAT, m[2], { type: 'PONG' });
+        else if (p.type === 'LAUNCH_ERROR') done(new Error("The projector couldn't open the page: " + (p.reason || 'launch error')));
+        else if (p.type === 'RECEIVER_STATUS' && !sent) {
+          const app = (p.status?.applications || []).find((a) => a.appId === CAST_APP);
+          if (!pageUrl) { sent = true; if (app) send(RECV, 'receiver-0', { type: 'STOP', sessionId: app.sessionId, requestId: 2 }); done(); }
+          else if (app?.transportId && (app.namespaces || []).some((x) => x.name === CAST_NS)) {
+            sent = true;
+            send(CONN, app.transportId, { type: 'CONNECT' });
+            // force: open the page itself rather than inside a frame, which can't show an http page
+            send(CAST_NS, app.transportId, { url: pageUrl, force: true, reload: false, reload_time: 0, sessionId: app.sessionId });
+            done();
+          }
+        }
+      }
+    });
+  });
+}
+// The dashboard's address for a screen in the house: the one in use if it's an IP address there, else Home
+// Assistant's (we run on the same machine). A Tailscale name wouldn't work: the projector isn't on Tailscale.
+async function vizOwnUrl(req) {
+  if (viz.url) return String(viz.url).replace(/\/$/, '');
+  if (/^(192\.168|10|172\.(1[6-9]|2\d|3[01]))(\.\d+)+(:\d+)?$/.test(req.headers.host || '')) return 'http://' + req.headers.host;
+  const internal = (await haWS({ type: 'network/url' })).internal;
+  if (!internal) throw new Error('Set "visualizer": { "url": "http://<pi-ip>:8080" } in config.json');
+  return `http://${new URL(internal).hostname}:${PORT}`;
+}
+async function vizAction(body, req) {
+  if (body.action === 'show' || body.action === 'hide') {
+    if (!HA_LIVE) return;
+    const d = await vizDisplay();
+    return castPage(d, body.action === 'show' ? (await vizOwnUrl(req)) + '/visualizer.html' : null);
+  }
+  applyViz(body);
+  await fs.promises.writeFile(VIZ_PATH, JSON.stringify(vizSet, null, 2));
+}
+
 function send(res, code, obj) {
   res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(obj));
@@ -1255,7 +1433,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   try {
     if (url.pathname === '/api/build') return send(res, 200, { build: BUILD });
-    if (url.pathname === '/api/config') return send(res, 200, { build: BUILD, title: config.title, location: config.location, ferry: { lines: config.ferry?.lines || [] }, screensaver: config.screensaver || {}, musicShortcuts: config.musicShortcuts || [], musicStart: musicStart.map((b) => ({ name: b.name, icon: b.icon })), share: sharePublic(), sourceLabels: config.sourceLabels || {}, switchGuide: config.switchGuide || [] });
+    if (url.pathname === '/api/config') return send(res, 200, { build: BUILD, title: config.title, location: config.location, ferry: { lines: config.ferry?.lines || [] }, screensaver: config.screensaver || {}, musicShortcuts: config.musicShortcuts || [], musicStart: musicStart.map((b) => ({ name: b.name, icon: b.icon })), share: sharePublic(), sourceLabels: config.sourceLabels || {}, switchGuide: config.switchGuide || [], visualizer: { display: viz.display || 'Projector', scenes: VIZ_SCENES, ...vizSet } });
     if (url.pathname === '/api/qr') {
       const item = share[Number(url.searchParams.get('i'))];
       if (!item) return send(res, 404, { error: 'no such QR code' });
@@ -1297,6 +1475,11 @@ const server = http.createServer(async (req, res) => {
       await homeAction(entity, action, value);
       return send(res, 200, await homeState());
     }
+    if (url.pathname === '/api/visualizer' && req.method === 'GET') return send(res, 200, await vizState());
+    if (url.pathname === '/api/visualizer' && req.method === 'POST') {
+      await vizAction(await readBody(req), req);
+      return send(res, 200, { ok: true, ...vizSet });
+    }
     // static files
     let file = path.normalize(path.join(ROOT, 'public', url.pathname === '/' ? 'index.html' : url.pathname));
     if (!file.startsWith(path.join(ROOT, 'public'))) return send(res, 403, { error: 'forbidden' });
@@ -1310,6 +1493,8 @@ const server = http.createServer(async (req, res) => {
     send(res, 502, { error: e.message });
   }
 });
+
+server.on('upgrade', vizStream);
 
 server.listen(PORT, () => {
   console.log(`Dashboard on http://localhost:${PORT}  (config: ${CONFIG_PATH}, home: ${HA_LIVE ? 'Home Assistant' : 'demo'}${MOCK ? ', MOCK data' : ''})`);

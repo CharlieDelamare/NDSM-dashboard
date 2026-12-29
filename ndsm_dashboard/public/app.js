@@ -1265,8 +1265,40 @@
       `<a class="start" href="shortcuts://run-shortcut?name=${encodeURIComponent(m.shortcut || m.name)}">${itemIcon({ icon: m.icon || 'play', entity: 'script.x' })} ${esc(m.name)}</a>`));
     // looks like a search bar; tapping it opens the search sheet with the keyboard up
     const search = `<button class="m-search" data-browse>${icon('search')}<span>Search music</span></button>`;
-    return search + (items.length ? `<div class="starts">${items.join('')}</div>` : '');
+    const viz = cfg.visualizer ? `<button class="m-viz" data-viz aria-label="Music visualizer">${icon('sparkles')}</button>` : '';
+    return `<div class="m-top">${search}${viz}</div>` + (items.length ? `<div class="starts">${items.join('')}</div>` : '');
   }
+  // ------------------------------------------------------------ music visualizer: show it on the projector, pick a scene, fix the timing
+  const SCENE_LABEL = { auto: 'Change by itself', silk: 'Silk', halo: 'Halo', drift: 'Drift', horizon: 'Horizon' };
+  function openViz() {
+    const v = cfg.visualizer;
+    inputsFor = null; infoLine = null;
+    const delayText = (ms) => (ms === 0 ? 'In time' : `${ms > 0 ? '+' : '−'}${Math.abs(ms)} ms`);
+    openInfo(`<div class="is-head"><div class="is-title">Visualizer</div></div><div class="is-sub" id="vz-state">Moves with what Music Assistant plays on the speakers</div>
+      <div class="vz-row"><button class="vz-go" data-vz="show">${icon('tv')} Show on projector</button><button data-vz="hide">Stop</button></div>
+      <div class="vz-h">Scene</div><div class="vz-scenes">${v.scenes.map((s) => `<button data-vz-scene="${esc(s)}" class="${s === v.scene ? 'active' : ''}">${esc(SCENE_LABEL[s] || s)}</button>`).join('')}</div>
+      <div class="vz-h">Timing <span id="vz-ms">${delayText(v.delayMs)}</span></div>
+      <div class="vz-row"><button data-vz-ms="-50">Picture is late</button><button data-vz-ms="50">Picture is early</button></div>
+      <a class="vz-link" href="/visualizer.html" target="_blank" rel="noopener">Open it on this screen</a>`);
+    const save = async (body) => { try { Object.assign(v, await api('/api/visualizer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })); return true; } catch (e) { $('vz-state').textContent = e.message; return false; } };
+    $('info-card').querySelectorAll('[data-vz]').forEach((b) => b.addEventListener('click', async () => {
+      const show = b.dataset.vz === 'show';
+      b.disabled = true; $('vz-state').textContent = show ? 'Opening on the projector…' : 'Stopping…';
+      if (await save({ action: b.dataset.vz }) && $('vz-state')) $('vz-state').textContent = show ? 'Showing on the projector' : 'Stopped';
+      b.disabled = false;
+    }));
+    $('info-card').querySelectorAll('[data-vz-scene]').forEach((b) => b.addEventListener('click', () => {
+      $('info-card').querySelectorAll('[data-vz-scene]').forEach((x) => x.classList.toggle('active', x === b));
+      save({ scene: b.dataset.vzScene });
+    }));
+    $('info-card').querySelectorAll('[data-vz-ms]').forEach((b) => b.addEventListener('click', () => {
+      v.delayMs = Math.min(3000, Math.max(-1000, v.delayMs + Number(b.dataset.vzMs)));
+      $('vz-ms').textContent = delayText(v.delayMs);
+      save({ delayMs: v.delayMs });
+    }));
+  }
+  $('music').addEventListener('click', (ev) => { if (ev.target.closest('[data-viz]')) openViz(); });
+
   // ------------------------------------------------------------ music browse: search Music Assistant, recently played
   const TYPE_LABEL = { artist: 'Artist', album: 'Album', playlist: 'Playlist', track: 'Song', radio: 'Radio' };
   let browseTimer = null, browseSeq = 0;

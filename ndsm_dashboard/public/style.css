@@ -572,6 +572,22 @@ button.line-card:active { transform: scale(.98); }
 .m-search { display: flex; align-items: center; gap: 10px; width: 100%; height: 50px; padding: 0 16px; margin-bottom: 10px; border: 1px solid var(--edge); border-radius: 16px;
   background: var(--panel-2); color: var(--muted); font: inherit; font-size: 16px; text-align: left; cursor: text; }
 .m-search svg.i { width: 20px; height: 20px; color: var(--emerald); flex: none; }
+.m-top { display: flex; gap: 10px; }
+.m-top .m-search { flex: 1; min-width: 0; width: auto; }
+.m-viz { flex: none; width: 50px; height: 50px; display: grid; place-items: center; border: 1px solid var(--edge); border-radius: 16px; background: var(--panel-2); color: var(--ochre); cursor: pointer; }
+.m-viz svg.i { width: 22px; height: 22px; }
+.m-viz:active { transform: scale(.96); }
+/* visualizer sheet */
+.vz-row, .vz-scenes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.vz-row button, .vz-scenes button { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 15px; border: 0; border-radius: 16px; background: var(--panel-2); color: var(--text); font: inherit; font-size: 16px; cursor: pointer; }
+.vz-scenes button:first-child { grid-column: 1 / -1; }
+.vz-row button:active, .vz-scenes button:active { transform: scale(.98); }
+.vz-row button:disabled { opacity: .55; }
+.vz-row .vz-go { background: var(--emerald-deep); }
+.vz-row svg.i { width: 20px; height: 20px; }
+.vz-scenes button.active { background: var(--emerald-soft); color: var(--emerald); box-shadow: inset 0 0 0 1.5px var(--emerald); }
+.vz-h { margin: 20px 0 10px; color: var(--muted); font-size: 14px; display: flex; justify-content: space-between; }
+.vz-link { display: block; margin-top: 18px; text-align: center; color: var(--muted); font-size: 15px; }
 .m-search span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .m-search:active { background: var(--panel); }
 .player.idle .np-pick { border: 0; padding: 0; cursor: pointer; background: var(--panel); box-shadow: inset 0 0 0 1.5px var(--edge); border-radius: 14px; color: var(--muted); }
