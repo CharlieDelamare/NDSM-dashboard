@@ -52,6 +52,7 @@ struct CalendarView: View {
                     Picker("View", selection: $mode) { ForEach(Mode.allCases, id: \.self) { Text($0.rawValue) } }.pickerStyle(.segmented)
                     if isAway { Chip("Today", isOn: false) { day = Fmt.day(Date()); month = Self.firstOfMonth(Date()) } }
                 }
+                .frame(minHeight: 40) // as tall as the Today button, so nothing moves when it shows
                 switch mode {
                 case .month: grid
                 case .week: week
@@ -158,17 +159,18 @@ struct CalendarView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(Fmt.shortDay(date)).font(.subheadline.weight(.semibold)).foregroundStyle(d == today ? C.emerald : C.text)
                         ForEach(all.filter { $0.isOn(d) }) { e in
+                            let isLong = e.isAllDay || e.first != e.last, dim = isLong ? C.text.opacity(0.8) : C.muted
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(e.when(on: d, short: true)).font(.caption2).foregroundStyle(C.muted)
+                                Text(e.when(on: d, short: true)).font(.caption2).foregroundStyle(dim)
                                 Text(e.title).font(.caption.weight(.semibold)).lineLimit(3)
-                                if let l = e.location { Text(l).font(.caption2).foregroundStyle(C.muted).lineLimit(2) }
+                                if let l = e.location { Text(l).font(.caption2).foregroundStyle(dim).lineLimit(2) }
                             }
                             .padding(7).frame(maxWidth: .infinity, alignment: .leading)
-                            .background(e.isAllDay || e.first != e.last ? C.emeraldDeep : C.panel, in: RoundedRectangle(cornerRadius: 8))
+                            .background(isLong ? C.emeraldDeep : C.panel, in: RoundedRectangle(cornerRadius: 8))
                         }
                         Spacer(minLength: 0)
                     }
-                    .padding(7).frame(maxWidth: .infinity, minHeight: 420, alignment: .topLeading)
+                    .padding(7).frame(maxWidth: .infinity, minHeight: 620, alignment: .topLeading)
                     .background(C.tile, in: RoundedRectangle(cornerRadius: 12))
                     .overlay { if d == today { RoundedRectangle(cornerRadius: 12).strokeBorder(C.emerald, lineWidth: 1.5) } }
                 }
@@ -268,7 +270,7 @@ struct CalendarView: View {
                 ForEach(Array(list.enumerated()), id: \.offset) { _, c in
                     Chip(c["name"].text ?? "", isOn: false) {
                         Task {
-                            do { _ = try await API.post("/api/calendar/choose", ["entity": c["entity"]]); await load() }
+                            do { _ = try await API.post("/api/calendar/choose", ["entity": c["entity"]]); await load(needed[0]) }
                             catch { choices = nil; problem = error.localizedDescription }
                         }
                     }
