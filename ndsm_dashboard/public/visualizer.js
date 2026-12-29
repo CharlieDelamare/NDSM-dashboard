@@ -13,6 +13,9 @@
   const DEMO = Boolean(window.VIZ_DEMO) || q.has('demo');
   const SCENES = ['silk', 'halo', 'drift', 'horizon'];
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  // The picture moves like water: every sound swells and settles instead of jumping. That smoothing takes a
+  // moment, so we listen slightly ahead (the sound arrives early anyway) and the swell crests on the beat.
+  const LEAD = 0.15; // seconds
   const nowUs = () => performance.now() * 1000;
 
   // ---------------------------------------------------------------- state from the server
@@ -72,7 +75,7 @@
     // what's heard right now: { wave, beat, down }
     read() {
       if (this.offset === null) return null;
-      const t = nowUs() + this.offset - live.delayMs * 1000;
+      const t = nowUs() + this.offset - live.delayMs * 1000 + LEAD * 1e6;
       let n = 0; while (n + 1 < this.frames.length && this.frames[n + 1].t <= t) n++;
       if (n) this.frames.splice(0, n);
       let beat = false, down = false;
@@ -114,7 +117,7 @@
       $('msg').textContent = '';
     }
     read() {
-      const t = this.ctx ? this.ctx.currentTime - this.began - (this.ctx.outputLatency || 0) : (performance.now() - this.t0) / 1000;
+      const t = (this.ctx ? this.ctx.currentTime - this.began - (this.ctx.outputLatency || 0) : (performance.now() - this.t0) / 1000) + LEAD;
       const at = Math.max(0, Math.round(t * this.sr));
       for (let i = 0; i < 1024; i++) this.wave[i] = clamp(128 + 127 * this.buf[(at + i) % this.len], 0, 255);
       const n = Math.floor(t / this.beatLen), beat = n !== this.last; this.last = n;
@@ -127,7 +130,8 @@
   const an = { bands: new Float32Array(NB), bass: 0, mid: 0, high: 0, level: 0, kick: 0, beat: 0, seenBeats: 0 };
   {
     const N = 1024, re = new Float32Array(N), im = new Float32Array(N), win = new Float32Array(N), rev = new Uint16Array(N);
-    const cos = new Float32Array(N / 2), sin = new Float32Array(N / 2), edges = [], raw = new Float32Array(NB);
+    const cos = new Float32Array(N / 2), sin = new Float32Array(N / 2), edges = [], raw = new Float32Array(NB), even = new Float32Array(NB), swell = new Float32Array(NB);
+    let kick = 0, beatPulse = 0;
     for (let i = 0; i < N; i++) { win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N); let r = 0; for (let b = 0; b < 10; b++) r |= ((i >> b) & 1) << (9 - b); rev[i] = r; }
     for (let i = 0; i < N / 2; i++) { cos[i] = Math.cos((2 * Math.PI * i) / N); sin[i] = -Math.sin((2 * Math.PI * i) / N); }
     for (let i = 0; i <= NB; i++) edges.push(1 * (300 / 1) ** (i / NB)); // FFT bins 1 to 300: about 40 Hz to 13 kHz
@@ -158,13 +162,18 @@
       peak = top > peak ? peak + (top - peak) * Math.min(1, dt * 6) : Math.max(0.02, peak * Math.exp(-dt / 9));
       let sum = 0;
       for (let b = 0; b < NB; b++) {
-        const v = clamp(raw[b] / peak, 0, 1.2) ** 0.8, cur = an.bands[b];
-        an.bands[b] = cur + (v - cur) * (1 - Math.exp(-dt * (v > cur ? 38 : 7)));
+        // each band leans on its neighbours, so the shape is one rounded wave rather than separate spikes;
+        // then two followers in a row, which ease in as well as out
+        const at = (i) => raw[clamp(i, 0, NB - 1)];
+        even[b] = (at(b - 2) + 3 * at(b - 1) + 4 * at(b) + 3 * at(b + 1) + at(b + 2)) / 12;
+        const v = clamp(even[b] / peak, 0, 1) ** 0.75;
+        swell[b] += (v - swell[b]) * (1 - Math.exp(-dt * (v > swell[b] ? 13 : 2.4)));
+        an.bands[b] += (swell[b] - an.bands[b]) * (1 - Math.exp(-dt * 8));
         sum += an.bands[b];
       }
       const avg = (a, b) => { let t = 0; for (let i = a; i < b; i++) t += an.bands[i]; return t / (b - a); };
       an.bass = avg(0, 7); an.mid = avg(9, 20); an.high = avg(21, NB);
-      an.level += (sum / NB - an.level) * (1 - Math.exp(-dt * 3));
+      an.level += (sum / NB - an.level) * (1 - Math.exp(-dt * 1.2));
       // kicks from the bass itself, for songs whose beats Music Assistant hasn't worked out (yet)
       const b = (raw[0] + raw[1] + raw[2] + raw[3] + raw[4]) / 5 / peak, t = performance.now();
       const kicked = b > 0.22 && b > bassAvg * 1.35 && t - lastKick > 210;
@@ -172,8 +181,10 @@
       bassAvg += (b - bassAvg) * (1 - Math.exp(-dt * 9));
       if (s && s.beat) an.seenBeats = t;
       const beat = t - an.seenBeats < 3000 ? Boolean(s && s.beat) : kicked;
-      an.kick = kicked ? 1 : an.kick * Math.exp(-dt * 5.5);
-      an.beat = beat ? 1 : an.beat * Math.exp(-dt * 4);
+      kick = kicked ? 1 : kick * Math.exp(-dt * 3);
+      an.kick += (kick - an.kick) * (1 - Math.exp(-dt * 7));
+      beatPulse = beat ? 1 : beatPulse * Math.exp(-dt * 2.6);
+      an.beat += (beatPulse - an.beat) * (1 - Math.exp(-dt * 7));
       return { beat, down: Boolean(s && s.down) };
     };
   }
@@ -232,10 +243,13 @@
     uniform vec3 uC1, uC2, uC3;
     vec3 tint(float x) { x = fract(x) * 3.0; return x < 1.0 ? mix(uC1, uC2, smoothstep(0.0, 1.0, x)) : x < 2.0 ? mix(uC2, uC3, smoothstep(0.0, 1.0, x - 1.0)) : mix(uC3, uC1, smoothstep(0.0, 1.0, x - 2.0)); }
   `;
-  // sound history: x = band (low to high), age = 0 (now) to 1 (about 1.6 s ago)
+  // sound history: x = band (low to high), age = 0 (now) to 1 (about 2.8 s ago)
   const HIST = `uniform sampler2D uHist;
     float heard(float band, float age) { return texture2D(uHist, vec2(clamp(band, 0.0, 1.0) * 0.96875 + 0.015625, uRow - age * 0.96)).r; }
-    float soft(float band, float age) { return 0.4 * heard(band, age) + 0.3 * (heard(band - 0.035, age + 0.02) + heard(band + 0.035, age + 0.02)); }
+    float soft(float band, float age) {
+      return 0.28 * heard(band, age + 0.02) + 0.20 * (heard(band - 0.035, age + 0.03) + heard(band + 0.035, age + 0.03))
+        + 0.16 * (heard(band - 0.075, age + 0.055) + heard(band + 0.075, age + 0.055));
+    }
   `;
   const compile = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
   function program(vs, fs) {
@@ -256,19 +270,19 @@
     float curve(float x, float r) {
       float b = soft(abs(x) * 0.75, 0.14 * r + abs(x) * 0.35);
       float env = pow(max(0.0, cos(x * 1.30)), 0.8);
-      float base = sin(x * 1.9 + uFlow * 0.50) * 0.30 + sin(x * 3.3 - uFlow * 0.37 + r * 0.8) * 0.15;
+      float base = sin(x * 1.9 + uFlow * 0.50) * 0.30 + sin(x * 3.1 - uFlow * 0.41 + r * 1.5) * 0.15;
       float fan = (r - 0.5) * (0.30 + 2.3 * b + 0.55 * uBass) * (0.62 + 0.38 * sin(x * 2.3 + uFlow * 0.31 + r * 1.7));
-      float fine = sin(x * 11.0 + uFlow * 1.6 + r * 7.0) * 0.045 * uMid;
+      float fine = sin(x * 6.0 + uFlow * 0.9 + r * 4.0) * 0.05 * uMid;
       return (base * (0.7 + 0.5 * uBass) + fan + fine) * env;
     }
     void main() {
       float x = (a.x * 2.0 - 1.0) * 1.08, r = a.y;
       float y = curve(x, r), d = curve(x + 0.01, r) - y;
       vec2 n = normalize(vec2(-d, 0.01 * uAspect));
-      float w = uPx * (1.3 + 1.4 * uKick * (1.0 - abs(r - 0.5)));
+      float w = uPx * (1.3 + 0.5 * uKick * (1.0 - abs(r - 0.5)));
       gl_Position = vec4(x + n.x * a.z * w / uAspect, y + n.y * a.z * w, 0.0, 1.0);
       float b = soft(abs(x) * 0.75, 0.14 * r + abs(x) * 0.35);
-      float glow = (0.12 + 0.75 * b + 0.16 * uBeat) * smoothstep(1.06, 0.35, abs(x));
+      float glow = (0.12 + 0.75 * b + 0.10 * uBeat) * smoothstep(1.06, 0.35, abs(x));
       vCol = vec4(tint(r * 0.62 + x * 0.16 + uT * 0.012) * glow * uFade, 0.0); vS = a.z;
     }`, LINE_FS);
 
@@ -277,8 +291,8 @@
     vec3 at(float ang, float i) {
       float m = abs(fract(ang / 6.2831853 + 0.25) * 2.0 - 1.0);
       float h = soft(m * 0.85, i);
-      float rad = 0.20 + 1.30 * i + 0.05 * uKick * (1.0 - i);
-      return vec3(cos(ang) * rad, h * h * (0.85 - 0.40 * i), sin(ang) * rad);
+      float rad = 0.20 + 1.30 * i + 0.03 * uKick * (1.0 - i);
+      return vec3(cos(ang) * rad, h * sqrt(h) * (0.95 - 0.40 * i), sin(ang) * rad);
     }
     vec2 eye(vec3 p) {
       float spin = uFlow * 0.07; p.xz = mat2(cos(spin), -sin(spin), sin(spin), cos(spin)) * p.xz;
@@ -293,7 +307,7 @@
       float w = uPx * (2.3 - 0.8 * i);
       gl_Position = vec4(p + vec2(-d.y / uAspect, d.x) * a.z * w, 0.0, 1.0);
       float m = abs(fract(ang / 6.2831853 + 0.25) * 2.0 - 1.0), h = soft(m * 0.85, i);
-      float glow = (0.30 + 2.6 * h * h + 0.55 * uBeat * (1.0 - i)) * pow(1.0 - i, 0.9);
+      float glow = (0.30 + 2.6 * h * h + 0.30 * uBeat * (1.0 - i)) * pow(1.0 - i, 0.9);
       vCol = vec4(mix(tint(i * 0.55 + uT * 0.015), vec3(1.0), 0.35 * h * h * h) * glow * uFade, 0.0); vS = a.z;
     }`, LINE_FS);
 
@@ -306,21 +320,21 @@
       p += 0.24 * vec2(sin(p.y * 4.1 - t * 1.4), cos(p.x * 3.7 + t * 1.2 + a.w));
       p += 0.11 * vec2(sin(p.y * 8.3 + t * 2.1), cos(p.x * 7.9 - t * 1.8));
       float r = length(p), b = heard(a.z, r * 0.30);
-      p *= 1.0 + (0.10 * uKick + 0.16 * uBass) * exp(-r * 0.9);
+      p *= 1.0 + (0.05 * uKick + 0.16 * uBass) * exp(-r * 0.9);
       gl_Position = vec4(p.x / uAspect, p.y, 0.0, 1.0);
-      float tw = 0.55 + 0.45 * sin(uT * (0.8 + 2.5 * a.w) + a.z * 40.0);
+      float tw = 0.55 + 0.45 * sin(uT * (0.4 + 1.1 * a.w) + a.z * 40.0);
       gl_PointSize = (2.6 + 5.0 * b * b + 3.0 * a.w * a.w * a.w) * uPx * uRes;
-      float glow = (0.42 * tw + 2.6 * b * b + 0.45 * uBeat * a.w) * exp(-r * r * 0.30);
+      float glow = (0.42 * tw + 2.6 * b * b + 0.22 * uBeat * a.w) * exp(-r * r * 0.30);
       vCol = vec4(mix(tint(a.z * 0.5 + r * 0.28 + uT * 0.01), vec3(1.0), 0.4 * b * b * a.w) * glow * uFade, 0.0);
     }`, 'precision highp float; varying vec4 vCol; void main() { vec2 d = gl_PointCoord * 2.0 - 1.0; float e = max(0.0, 1.0 - dot(d, d)); gl_FragColor = vec4(vCol.rgb * e * e, 0.0); }');
 
   // -- horizon: ridges of sound rolling towards you under a moon that breathes with the bass
   const horizon = program(COMMON + HIST + `attribute vec4 a; varying vec4 vCol; varying float vS;
-    float noise(float x, float s) { return 0.5 + 0.25 * sin(x * 7.0 + s * 3.1) + 0.25 * sin(x * 17.0 - s * 5.3); }
+    float noise(float x, float s) { return 0.5 + 0.30 * sin(x * 5.0 + s * 0.35) + 0.20 * sin(x * 9.0 - s * 0.55); }
     vec2 ridge(float x, float i) {
       float age = 1.0 - i, z = 1.0 / (0.26 + 0.95 * age);
       float m = abs(x), h = soft(m * 0.8, age);
-      float hill = (0.05 + h * h) * exp(-m * m * 1.5) * (0.75 + 0.5 * noise(x, floor(i * 40.0)));
+      float hill = (0.05 + 1.7 * h * h) * exp(-m * m * 1.5) * (0.75 + 0.5 * noise(x, i * 40.0));
       return vec2(x * (0.55 + 0.27 * z), -0.02 - 0.29 * (z - 0.82) + hill * (0.17 + 0.13 * z));
     }
     void main() {
@@ -333,13 +347,13 @@
       float w = uPx * (0.9 + 1.5 * i);
       gl_Position = vec4(p + vec2(-d.y / uAspect, d.x) * a.z * w, 0.0, 1.0);
       float h = heard(abs(x) * 0.8, 1.0 - i);
-      float glow = (0.30 + 1.9 * h * exp(-x * x * 1.2) + 0.15 * uBeat * i) * (0.30 + 0.70 * i) * smoothstep(1.35, 0.5, abs(x));
+      float glow = (0.30 + 1.9 * h * exp(-x * x * 1.2) + 0.10 * uBeat * i) * (0.30 + 0.70 * i) * smoothstep(1.35, 0.5, abs(x));
       vCol = vec4(mix(tint(i * 0.45 + 0.05), vec3(1.0), 0.25 * h * h) * glow * uFade, 0.6); vS = a.z;
     }`, LINE_FS);
   const moon = program(QUAD, COMMON + `varying vec2 v;
     void main() {
       vec2 p = (v * 2.0 - 1.0 - vec2(0.0, 0.34)) * vec2(uAspect, 1.0);
-      float r = 0.27 + 0.035 * uBass + 0.018 * uKick, d = length(p);
+      float r = 0.27 + 0.035 * uBass + 0.010 * uKick, d = length(p);
       float disc = smoothstep(r, r - 0.012, d), shade = 0.35 + 0.65 * smoothstep(-r, r, p.y + 0.25 * p.x);
       vec3 c = mix(uC2, uC1, smoothstep(-r, r, p.y)) * disc * shade * (0.55 + 0.35 * uBass);
       c += mix(uC1, uC2, 0.5) * exp(-max(d - r, 0.0) * (5.0 - 2.0 * uBass)) * (0.10 + 0.20 * uBass) * (1.0 - disc);
@@ -380,24 +394,24 @@
   const quad = buffer([-1, -1, 1, -1, -1, 1, 1, 1]);
   const points = (() => { const o = []; let s = 11; const r = () => (s = (s * 16807) % 2147483647) / 2147483647; for (let i = 0; i < 7000 * 4; i++) o.push(r()); return { b: buffer(o), n: 7000, mode: gl.POINTS }; })();
   const LOOK = { // how the last frame is carried over: [zoom, turn, x, y], how much stays, how much it curls
-    silk: { prog: silk, geo: strips(44, 150), move: [0.9985, 0, 0, -0.0007], keep: 0.86, curl: 0.0007, glow: 0.75 },
-    halo: { prog: halo, geo: strips(46, 200), move: [0.995, 0, 0, 0], keep: 0.72, curl: 0, glow: 0.8 },
-    drift: { prog: drift, geo: points, move: [0.9975, 0.0009, 0, 0], keep: 0.91, curl: 0.0016, glow: 0.9 },
+    silk: { prog: silk, geo: strips(44, 150), move: [0.9985, 0, 0, -0.0007], keep: 0.89, curl: 0.0007, glow: 0.75 },
+    halo: { prog: halo, geo: strips(46, 200), move: [0.995, 0, 0, 0], keep: 0.80, curl: 0, glow: 0.8 },
+    drift: { prog: drift, geo: points, move: [0.9975, 0.0009, 0, 0], keep: 0.93, curl: 0.0016, glow: 0.9 },
     horizon: { prog: horizon, geo: strips(40, 170, true), move: null, keep: 0, curl: 0, glow: 0.7 },
   };
 
-  const histTex = gl.createTexture(), HW = NB, HH = 64, hist = new Uint8Array(HW * HH * 4);
+  const histTex = gl.createTexture(), HW = NB, HH = 64, FINE = GL2 && HDR, hist = new (FINE ? Float32Array : Uint8Array)(HW * HH * 4); // whole steps of 1/255 would show in slow waves
   gl.bindTexture(gl.TEXTURE_2D, histTex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, HW, HH, 0, gl.RGBA, gl.UNSIGNED_BYTE, hist);
+  gl.texImage2D(gl.TEXTURE_2D, 0, FINE ? gl.RGBA16F : gl.RGBA, HW, HH, 0, gl.RGBA, FINE ? gl.FLOAT : gl.UNSIGNED_BYTE, hist);
   for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.REPEAT]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
   let row = 0, rowTime = 0;
-  const ROW_S = 0.026;
-  function writeRow(r) { for (let b = 0; b < NB; b++) hist[(r * HW + b) * 4] = clamp(an.bands[b], 0, 1) * 255; }
+  const ROW_S = 0.045;
+  function writeRow(r) { for (let b = 0; b < NB; b++) hist[(r * HW + b) * 4] = clamp(an.bands[b], 0, 1) * (FINE ? 1 : 255); }
   function pushHistory(dt) {
     rowTime += dt;
     while (rowTime >= ROW_S) { rowTime -= ROW_S; row = (row + 1) % HH; writeRow(row); }
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, histTex);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, HW, HH, gl.RGBA, gl.UNSIGNED_BYTE, hist);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, HW, HH, gl.RGBA, FINE ? gl.FLOAT : gl.UNSIGNED_BYTE, hist);
   }
 
   function target(w, h) {
@@ -444,7 +458,7 @@
     requestAnimationFrame(frame);
     const real = Math.max(0.001, (t - last) / 1000), dt = Math.min(0.05, real); last = t;
     const hit = an.update(src.read(), dt);
-    T += dt; flow += dt * (0.35 + 1.9 * an.level + 0.8 * an.kick);
+    T += dt; flow += dt * (0.40 + 1.5 * an.level); // a current: it speeds up with the music, never in jerks
     // nothing playing: dim to embers, and to black after 10 minutes
     quiet = an.level > 0.02 ? 0 : quiet + dt;
     const wake = quiet < 4 ? 1 : quiet < 600 ? 0.4 : 0; awake += (wake - awake) * (1 - Math.exp(-dt * (wake > awake ? 3 : 0.5)));
