@@ -1,0 +1,7 @@
+// Copy to Local.xcconfig and fill in.
+// Any name of your own, in reverse-domain form:
+BUNDLE_ID = com.yourname.ndsm
+// Xcode > Settings > Accounts, or developer.apple.com > Membership (10 characters):
+DEVELOPMENT_TEAM = ABCDE12345
+// The dashboard's address, without http://, so you don't have to type it on each device (optional):
+DEFAULT_SERVER = name.tailnet.ts.net

@@ -1,0 +1,60 @@
+name: iOS app
+on:
+  pull_request:
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Newest Xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          xcodebuild -version
+          xcrun simctl list devices available
+      - name: Build and test
+        working-directory: ios
+        run: |
+          set -o pipefail
+          DEVICE=$(xcrun simctl list devices available | grep -oE 'iPhone 1[0-9] Pro Max' | sort -V | tail -1)
+          xcodebuild test -project NDSM.xcodeproj -scheme NDSM -destination "platform=iOS Simulator,name=$DEVICE" \
+            -derivedDataPath build -IDEBuildingContinueBuildingAfterErrors=YES CODE_SIGN_IDENTITY=- 2>&1 | tee build.log | grep -E "error:|warning: .*\.swift|\*\* |Test Case.*(failed|passed)" || STATUS=$?
+          # the first errors, where the pull request shows them
+          grep -E "error:" build.log | sort -u | head -9 | sed -E "s#.*/ios/##; s/^/::error::/" || true
+          grep -q "TEST SUCCEEDED" build.log
+      - name: Screenshots
+        working-directory: ios
+        run: |
+          (cd ../ndsm_dashboard && MOCK=1 MOCK_ALERT= node server.js > /tmp/server.log 2>&1 &)
+          APP=build/Build/Products/Debug-iphonesimulator/NDSM.app
+          mkdir -p shots
+          shoot() { # device name, prefix, screens
+            xcrun simctl boot "$1" 2>/dev/null || true
+            xcrun simctl bootstatus "$1" -b > /dev/null
+            xcrun simctl install "$1" $APP
+            for s in $3; do
+              xcrun simctl launch --terminate-running-process "$1" com.example.ndsm -server http://localhost:8080 -screen "$s" > /dev/null
+              sleep 9
+              xcrun simctl io "$1" screenshot "shots/$2-$s.png"
+            done
+            xcrun simctl shutdown "$1"
+          }
+          IPHONE=$(xcrun simctl list devices available | grep -oE 'iPhone 1[0-9] Pro Max' | sort -V | tail -1)
+          IPAD=$(xcrun simctl list devices available | grep -oE 'iPad Pro 13-inch \(M[0-9]\)' | sort -V | tail -1)
+          shoot "$IPHONE" phone "home music now gallery light scenes browse calendar calendar-week calendar-agenda settings"
+          shoot "$IPAD" ipad "home calendar calendar-week calendar-agenda saver"
+          for f in shots/*.png; do sips -Z 1400 "$f" > /dev/null; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios
+          path: |
+            ios/shots
+            ios/build.log

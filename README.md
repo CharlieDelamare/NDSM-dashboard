@@ -296,3 +296,7 @@ docker build -t ndsm . && docker run -d --restart unless-stopped -p 8080:8080 -v
 # Cardputer remote
 
 The `cardputer/` folder has firmware that turns an M5Stack Cardputer into a pocket Home Assistant remote: rooms from your HA Areas, toggle and dim from the keyboard. See [cardputer/README.md](cardputer/README.md).
+
+# iPhone and iPad app
+
+The `ios/` folder has a native app with Home Screen, Lock Screen and Control Center widgets. It uses the same add-on as the web page. See [ios/README.md](ios/README.md).

@@ -1,0 +1,9 @@
+// Settings for everyone. Yours go in Local.xcconfig, which git ignores (see Local.example.xcconfig).
+BUNDLE_ID = com.example.ndsm
+DEVELOPMENT_TEAM =
+DEFAULT_SERVER =
+#include? "Local.xcconfig"
+
+APP_GROUP = group.$(BUNDLE_ID)
+MARKETING_VERSION = 1.0
+CURRENT_PROJECT_VERSION = 1
