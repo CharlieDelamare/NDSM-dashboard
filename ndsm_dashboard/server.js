@@ -289,8 +289,16 @@ const allowed = new Set([...tiles.filter((t) => t.kind !== 'appliance').flatMap(
 const ctl = (t) => (t.kind === 'appliance' && t.controls && typeof t.controls === 'object' ? t.controls : null);
 // purifier tiles: { "sensors": { "pm25": "sensor.…", "allergen": "sensor.…" } } shown alongside the fan
 const readings = (t) => (t.kind === 'purifier' && t.sensors && typeof t.sensors === 'object' ? t.sensors : null);
+// its filter life (0% = clean or replace it now) and fault notifications, by the Philips AirPurifier
+// integration's names: fan.air_purifier -> sensor.air_purifier_pre_filter; "alerts": { … } overrides them
+const purifierIds = (t) => {
+  if (t.kind !== 'purifier') return {};
+  const n = t.entity.split('.')[1];
+  return { preFilter: `sensor.${n}_pre_filter`, filter: `sensor.${n}_nanoprotect_filter`, notification: `event.${n}_notification`,
+    ...(t.alerts && typeof t.alerts === 'object' ? t.alerts : {}) };
+};
 const readable = new Set([...tiles.flatMap((t) => [...members(t), t.remainingEntity, t.totalEntity, t.doneEvent, t.progressEntity, ...(t.layerEntities || []), ...printerEntities(t),
-  ...Object.values(ctl(t) || {}), ...Object.values(readings(t) || {})].filter((e) => typeof e === 'string')), ...musicEntities, ...indoorEntities()]);
+  ...Object.values(ctl(t) || {}), ...Object.values(readings(t) || {}), ...Object.values(purifierIds(t))].filter((e) => typeof e === 'string')), ...musicEntities, ...indoorEntities()]);
 const demoStart = Date.now();
 const demoWasher = {}; // demo: entity -> 'pause' | 'reserved' after Pause / Ready by
 const demoState = Object.fromEntries(tiles.flatMap((t) => members(t).map((e) => [e, demoInitial(t)])));
@@ -428,6 +436,7 @@ async function homeState() {
       ...(readings(t) ? { readings: Object.fromEntries(Object.entries(readings(t)).map(([k, e]) => [k,
         HA_LIVE ? { state: states[e]?.state, unit: states[e]?.attributes?.unit_of_measurement }
           : { state: k === 'pm25' ? '4' : '2', unit: k === 'pm25' ? 'µg/m³' : undefined }])) } : {}),
+      ...(t.kind === 'purifier' ? { problem: purifierProblem(t, states) } : {}),
       finished: t.doneEvent && (t.doneEventTypes || []).includes(states[t.doneEvent]?.attributes?.event_type) && Date.parse(states[t.doneEvent]?.state)
         ? { at: states[t.doneEvent].state } : undefined,
       ...(ctl(t) ? { controls: {
@@ -550,6 +559,21 @@ function printerState(t, states) {
     trays, external: external && !external.empty ? external : null, errors: [...new Set(errors)], low,
     cover: pic ? `/api/art?entity=${encodeURIComponent(t.entity + '#cover')}&v=${encodeURIComponent(st(E.cover) || '')}` : null,
   };
+}
+
+// What an air purifier needs doing, most pressing first: { title, sub }, or null.
+const PRE_FILTER_CODE = -16383; // its own notification for a pre-filter due a clean; the filter sensor covers that
+function purifierProblem(t, states) {
+  if (!HA_LIVE) return process.env.DEMO_PURIFIER_FILTER ? { title: 'Clean the pre-filter', sub: 'Then reset the reminder on the purifier' } : null;
+  const E = purifierIds(t), ev = states[E.notification], type = ev?.attributes?.event_type, code = ev?.attributes?.code;
+  const empty = (e) => Number.parseFloat(states[e]?.state) <= 0;
+  // the last notification counts until it's "cleared", for a day at most in case the clearing was missed
+  const recent = Date.now() - Date.parse(ev?.state) < 24 * 3600e3;
+  if (recent && type === 'out_of_water') return { title: 'Out of water', sub: 'Refill the tank' };
+  if (empty(E.filter)) return { title: 'Replace the filter', sub: 'The main (NanoProtect) filter is used up' };
+  if (empty(E.preFilter)) return { title: 'Clean the pre-filter', sub: 'Then reset the reminder on the purifier' };
+  if (recent && type === 'error' && code !== PRE_FILTER_CODE) return { title: 'Reports a problem', sub: `Code ${code ?? 'unknown'}, see the Philips app` };
+  return null;
 }
 
 // One state for a tile: a single entity as is; a group is "on" if any light is on, "open" if any blind
