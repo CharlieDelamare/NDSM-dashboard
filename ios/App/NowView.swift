@@ -68,7 +68,7 @@ struct WeatherPanel: View {
             .font(.subheadline)
         }
         Text(rain.text).font(.headline).foregroundStyle(rain.isWet ? C.blue : C.muted)
-        RainBars(rain: w.rain, step: w.rainStep, now: now).frame(height: 54).padding(.horizontal, 4).background(C.tile, in: RoundedRectangle(cornerRadius: 12))
+        RainBars(rain: w.rain, step: w.rainStep, now: now).frame(minHeight: 54, maxHeight: fills ? .infinity : 54).padding(.horizontal, 4).background(C.tile, in: RoundedRectangle(cornerRadius: 12))
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(w.nextHours(now, 12)) { h in

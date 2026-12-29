@@ -416,6 +416,9 @@ final class Store {
             case "blinds": sheet = tile(.cover)
             case "scenes": sheet = home?.scenes.keys.first.map { .scenes($0) }
             case "browse": sheet = .browse
+            case "week": sheet = .week
+            case "ferry": sheet = ferries?.lines().first.map { .ferry(line: $0.line, destination: $0.destination) }
+            case "guide": sheet = .guide
             case "calendar": sheet = .calendar
             case "settings": sheet = .settings
             case "share": sheet = .share

@@ -34,7 +34,7 @@ struct RoomWidgetView: View {
                 if !(home?.lights(in: room).isEmpty ?? true) { allButton(iconOnly: small) }
             }
             if tiles.isEmpty { Text("Nothing to control here").font(.footnote).foregroundStyle(C.muted) }
-            WidgetGrid(items: Array(tiles.prefix(columns * rows)), columns: columns) { tileButton($0, compact: small) }
+            WidgetGrid(items: Array(tiles.prefix(columns * rows)), columns: columns) { tileButton($0, compact: small, inLine: family == .systemMedium) }
             if large, !scenes.isEmpty {
                 Text("Scenes").font(.system(size: 13, weight: .bold)).foregroundStyle(C.muted)
                 WidgetGrid(items: Array(scenes.prefix(6)), columns: 3) { sceneButton($0) }.frame(maxHeight: scenes.count > 3 ? 84 : 38)
@@ -57,16 +57,20 @@ struct RoomWidgetView: View {
         .buttonStyle(.plain).accessibilityLabel(on ? "All off" : "All on")
     }
 
-    private func tileButton(_ t: Tile, compact: Bool) -> some View {
-        Button(intent: TileIntent(t)) {
-            VStack(alignment: .leading, spacing: 1) {
-                Image(systemName: t.symbol).font(.system(size: compact ? 14 : 16)).foregroundStyle(t.isOn ? C.rustLight : C.emerald).frame(height: 18)
-                Spacer(minLength: 0)
-                Text(t.name).font(.system(size: compact ? 11 : 13, weight: .semibold)).foregroundStyle(C.text)
-                if !compact { Text(t.kind == .scene ? "Scene" : t.label()).font(.system(size: 11)).foregroundStyle(t.isOn ? C.rustLight : C.muted) }
+    private func tileButton(_ t: Tile, compact: Bool, inLine: Bool) -> some View {
+        // a medium widget is too low for two rows with the icon on top
+        let layout = inLine ? AnyLayout(HStackLayout(spacing: 7)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 1))
+        return Button(intent: TileIntent(t)) {
+            layout {
+                Image(systemName: t.symbol).font(.system(size: compact ? 14 : 16)).foregroundStyle(t.isOn ? C.rustLight : C.emerald).frame(width: inLine ? 20 : nil, height: 18)
+                if !inLine { Spacer(minLength: 0) }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(t.name).font(.system(size: compact ? 11 : 13, weight: .semibold)).foregroundStyle(C.text)
+                    if !compact { Text(t.kind == .scene ? "Scene" : t.label()).font(.system(size: 11)).foregroundStyle(t.isOn ? C.rustLight : C.muted) }
+                }
             }
             .lineLimit(1).minimumScaleFactor(0.75)
-            .padding(.horizontal, compact ? 8 : 10).padding(.vertical, compact ? 6 : 7)
+            .padding(.horizontal, compact || inLine ? 8 : 10).padding(.vertical, inLine ? 4 : compact ? 6 : 7)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .background(t.isOn ? C.tileOn : C.tile, in: RoundedRectangle(cornerRadius: 13))
             .opacity(t.isAvailable ? 1 : 0.5)

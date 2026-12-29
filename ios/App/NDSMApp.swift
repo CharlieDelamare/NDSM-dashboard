@@ -67,9 +67,9 @@ struct RootView: View {
 
     private func phone(tab: Binding<Tab>) -> some View {
         TabView(selection: tab) {
-            HomeView().tabItem { Label("Home", systemImage: "sofa") }.tag(Tab.home)
-            MusicView().tabItem { Label("Music", systemImage: "music.note") }.tag(Tab.music)
-            NowView().tabItem { Label("Now", systemImage: "cloud.sun") }.tag(Tab.now)
+            HomeView().background(C.bg).tabItem { Label("Home", systemImage: "sofa") }.tag(Tab.home)
+            MusicView().background(C.bg).tabItem { Label("Music", systemImage: "music.note") }.tag(Tab.music)
+            NowView().background(C.bg).tabItem { Label("Now", systemImage: "cloud.sun") }.tag(Tab.now)
         }
     }
 

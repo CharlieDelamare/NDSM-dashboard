@@ -10,10 +10,10 @@ struct SheetView: View {
     var body: some View {
         switch sheet {
         case .tile(let id):
-            if let t = store.home?.tiles.first(where: { $0.id == id }) { tile(t).presentationDetents([.medium, .large]) }
-        case .scenes(let room): ScenesView(room: room).presentationDetents([.large])
-        case .ferry(let line, let destination): TimetableView(line: line, destination: destination).presentationDetents([.medium, .large])
-        case .week: Window("Next 7 days") { WeekList() }.presentationDetents([.medium, .large])
+            if let t = store.home?.tiles.first(where: { $0.id == id }) { tile(t).presentationDetents(halfFirst).fittedOnPad() }
+        case .scenes(let room): ScenesView(room: room).presentationDetents([.large]).fittedOnPad()
+        case .ferry(let line, let destination): TimetableView(line: line, destination: destination).presentationDetents(halfFirst).fittedOnPad()
+        case .week: Window("Next 7 days") { WeekList() }.presentationDetents(halfFirst).fittedOnPad()
         case .alerts: AlertsView().presentationDetents([.medium])
         case .guide: GuideView().presentationDetents([.medium, .large])
         case .share: ShareView().presentationDetents([.large])
@@ -24,6 +24,9 @@ struct SheetView: View {
         case .settings: SettingsView(isSetup: false).presentationDetents([.large])
         }
     }
+
+    /// Half height first on the iPhone. The iPad's windows are as tall as what's in them.
+    private var halfFirst: Set<PresentationDetent> { store.isWide ? [.large] : [.medium, .large] }
 
     @ViewBuilder private func tile(_ t: Tile) -> some View {
         switch t.kind {
@@ -39,6 +42,9 @@ struct SheetView: View {
 extension View {
     @ViewBuilder func largeOnPad() -> some View {
         if #available(iOS 18.0, *) { presentationSizing(.page) } else { self }
+    }
+    @ViewBuilder func fittedOnPad() -> some View {
+        if #available(iOS 18.0, *) { presentationSizing(.form.fitted(horizontal: false, vertical: true)) } else { self }
     }
 }
 
