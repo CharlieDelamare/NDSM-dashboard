@@ -419,7 +419,9 @@ final class Store {
             case "week": sheet = .week
             case "ferry": sheet = ferries?.lines().first.map { .ferry(line: $0.line, destination: $0.destination) }
             case "guide": sheet = .guide
-            case "calendar": sheet = .calendar
+            case "calendar", "calendar-week", "calendar-agenda":
+                UserDefaults.standard.set(name == "calendar" ? "Month" : name == "calendar-week" ? "Week" : "Agenda", forKey: "calendarMode")
+                sheet = .calendar
             case "settings": sheet = .settings
             case "share": sheet = .share
             case "saver": saverOn = true

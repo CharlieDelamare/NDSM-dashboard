@@ -18,7 +18,7 @@ enum Fmt {
     }
     private static let hhmm = formatter("HH:mm"), hh = formatter("HH"), long = formatter("EEEE d MMMM")
     private static let short = formatter("EEE d"), ymd = formatter("yyyy-MM-dd", "en_US_POSIX"), monthYear = formatter("MMMM yyyy")
-    private static let weekday = formatter("EEEE"), dayMonth = formatter("d MMMM"), brief = formatter("EEE d MMM")
+    private static let weekday = formatter("EEEE"), dayMonth = formatter("d MMMM"), brief = formatter("EEE d MMM"), shortDate = formatter("d MMM")
 
     static func time(_ d: Date) -> String { hhmm.string(from: d) }
     static func hour(_ d: Date) -> String { hh.string(from: d) }
@@ -28,6 +28,7 @@ enum Fmt {
     static func weekday(_ d: Date) -> String { weekday.string(from: d) }
     static func dayMonth(_ d: Date) -> String { dayMonth.string(from: d) }
     static func brief(_ d: Date) -> String { brief.string(from: d) }
+    static func shortDate(_ d: Date) -> String { shortDate.string(from: d) }
     static func day(_ d: Date) -> String { ymd.string(from: d) }
     static func day(from s: String) -> Date? { ymd.date(from: s) }
 

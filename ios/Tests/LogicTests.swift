@@ -92,4 +92,23 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(p.nowPlaying.map { $0.map(\.entity) }, [["a", "b"]])
         XCTAssertEqual(p[2].status(in: p, labels: nil), "Idle")
     }
+
+    func testCalendarLists() throws {
+        func event(_ title: String, _ start: String, _ end: String) -> JSON {
+            ["title": .string(title), "allDay": .bool(!start.contains("T")), "start": .string(start), "end": .string(end)]
+        }
+        let trip = event("Trip", "2026-12-27", "2026-12-30"), dinner = event("Dinner", "2026-12-31T19:00:00+01:00", "2027-01-01T00:00:00+01:00")
+        let a = CalendarView.parse([dinner, trip, dinner]), b = CalendarView.parse([dinner, event("Yoga", "2027-02-02T19:00:00+01:00", "2027-02-02T20:00:00+01:00")])
+        let all = CalendarView.merge([a, b])
+        // overlapping answers add nothing twice, but two events that are alike in one answer both stay
+        XCTAssertEqual(all.map(\.title), ["Trip", "Dinner", "Dinner", "Yoga"])
+        XCTAssertEqual(all[0].last, "2026-12-29")
+        XCTAssertEqual(all[1].last, "2026-12-31")
+
+        let days = CalendarView.days(all, from: "2026-12-28", to: "2027-02-01")
+        XCTAssertEqual(days.map(\.day), ["2026-12-28", "2026-12-31"])
+        XCTAssertEqual(days[0].events.map(\.title), ["Trip"])
+        XCTAssertEqual(CalendarView.days(all, from: "2026-12-30", to: "2027-03-01", max: 2).map(\.day), ["2026-12-30", "2026-12-31"])
+        XCTAssertEqual(CalendarView.days([], from: "2026-12-30", to: "2027-03-01").count, 1)
+    }
 }
