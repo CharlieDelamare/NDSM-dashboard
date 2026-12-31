@@ -21,6 +21,30 @@ struct RoomQuery: EntityStringQuery {
     func defaultResult() async -> RoomEntity? { try? await suggestedEntities().first }
 }
 
+/// A light with scenes or effects, as picked when setting up the light widget.
+struct LightEntity: AppEntity, Hashable {
+    var id: String
+    var name: String
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Light"
+    static let defaultQuery = LightQuery()
+    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)") }
+}
+
+struct LightQuery: EntityQuery {
+    func entities(for identifiers: [String]) async throws -> [LightEntity] {
+        let all = await Self.home()?.tiles ?? []
+        // without a connection the choice must survive, so an unknown one keeps its ID as its name
+        return identifiers.map { id in LightEntity(id: id, name: all.first { $0.entity == id }?.name ?? id) }
+    }
+    func suggestedEntities() async throws -> [LightEntity] { (await Self.home()?.lightsWithLooks ?? []).map { LightEntity(id: $0.entity, name: $0.name) } }
+    func defaultResult() async -> LightEntity? { try? await suggestedEntities().first }
+
+    private static func home() async -> Home? {
+        if let h = try? await HomeFeed.load() { return h }
+        return Settings.cached("/api/home", maxAge: .infinity).map(Home.init)
+    }
+}
+
 /// The house for widgets. A tap answers before every light has reported back, so what was just asked
 /// for is shown until Home Assistant agrees, for a few seconds at most.
 enum HomeFeed {
@@ -45,6 +69,7 @@ enum HomeFeed {
         var h = home
         let want = pending()
         for i in h.tiles.indices {
+            if let look = want["look " + h.tiles[i].entity] { h.tiles[i].j["pendingLook"] = .string(String(look.split(separator: " ", maxSplits: 1)[1])) }
             if let w = want[h.tiles[i].entity], h.tiles[i].isAvailable { h.tiles[i].state = String(w.split(separator: " ", maxSplits: 1)[1]) }
         }
         return h
@@ -75,6 +100,24 @@ struct TileIntent: AppIntent {
             HomeFeed.expect([entity: on ? "on" : "off"])
             _ = try await API.action(entity, "toggle")
         }
+        return .result()
+    }
+}
+
+/// A tap on one of a light's scenes or effects.
+struct LookIntent: AppIntent {
+    static let title: LocalizedStringResource = "Set a light's scene"
+    static let isDiscoverable = false
+    @Parameter(title: "Light") var entity: String
+    @Parameter(title: "Scene") var look: String
+
+    init() {}
+    init(_ t: Tile, _ l: Look) { entity = t.entity; look = l.id }
+
+    func perform() async throws -> some IntentResult {
+        HomeFeed.expect([entity: "on", "look " + entity: look])
+        if look.hasPrefix("scene.") { _ = try await API.action(entity, "light_scene", .string(look)) }
+        else { _ = try await API.action(entity, "light", ["on": .bool(true), "effect": .string(look)]) }
         return .result()
     }
 }

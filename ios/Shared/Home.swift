@@ -1,5 +1,11 @@
 import Foundation
 
+/// A Hue scene ("scene.…") or a built-in effect ("prism") of one light.
+struct Look: Identifiable, Equatable {
+    var id: String, name: String, isActive: Bool
+    var isScene: Bool { id.hasPrefix("scene.") }
+}
+
 /// One thing on the Home screen: a light, blind, scene, washer…
 struct Tile: Identifiable, Equatable {
     enum Kind: Equatable { case toggle, scene, climate, cover, lock, sensor, media, appliance, purifier, other }
@@ -57,6 +63,22 @@ struct Tile: Identifiable, Equatable {
         return v.count == 2 ? (v[0], v[1]) : nil
     }
     var effects: [String] { attributes["effect_list"].strings.filter { !["off", "None", ""].contains($0) } }
+    /// What the light can be set to with one tap: its scenes from the Hue app, then its built-in effects.
+    /// Sunrise and sunset are left out: they're slow timers, not a look.
+    var looks: [Look] {
+        guard isLight else { return [] }
+        let picked = j["pendingLook"].string, now = attributes["effect"].string
+        func key(_ name: String) -> String { name.trimmingCharacters(in: .whitespaces).lowercased() }
+        let scenes = j["scenes"].list.compactMap { s -> Look? in
+            guard let id = s["id"].string else { return nil }
+            let name = s["name"].text ?? id
+            // a scene named after the effect it runs ("Enchant") is on while that effect is
+            return Look(id: id, name: name, isActive: isOn && (picked == id || (picked == nil && now.map(key) == key(name))))
+        }
+        // such a scene takes the effect's place, so there aren't two buttons with one name
+        let taken = Set(scenes.map { key($0.name) }).union(["sunrise", "sunset"])
+        return scenes + effects.filter { !taken.contains(key($0)) }.map { Look(id: $0, name: Fmt.sentence($0), isActive: isOn && (picked ?? now) == $0) }
+    }
 
     // MARK: blinds
     struct Blind: Identifiable, Equatable { var id: String; var name: String; var position: Double; var isOpen: Bool }
@@ -248,5 +270,10 @@ struct Home: Equatable {
 
     func tiles(in room: String) -> [Tile] { tiles.filter { $0.room == room } }
     func lights(in room: String) -> [Tile] { tiles.filter { $0.room == room && $0.isLight } }
+    /// Lights that can do more than dim, the ones with Hue scenes first.
+    var lightsWithLooks: [Tile] {
+        let all = tiles.filter { !$0.looks.isEmpty }
+        return all.filter { $0.looks[0].isScene } + all.filter { !$0.looks[0].isScene }
+    }
     func anyLightOn(in room: String) -> Bool { lights(in: room).contains(where: \.isOn) }
 }
