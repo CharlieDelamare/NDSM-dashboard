@@ -68,8 +68,16 @@ struct Tile: Identifiable, Equatable {
     var looks: [Look] {
         guard isLight else { return [] }
         let picked = j["pendingLook"].string, now = attributes["effect"].string
-        let scenes = j["scenes"].list.compactMap { s in s["id"].string.map { Look(id: $0, name: s["name"].text ?? $0, isActive: isOn && picked == $0) } }
-        return scenes + effects.filter { !["sunrise", "sunset"].contains($0) }.map { Look(id: $0, name: Fmt.sentence($0), isActive: isOn && (picked ?? now) == $0) }
+        func key(_ name: String) -> String { name.trimmingCharacters(in: .whitespaces).lowercased() }
+        let scenes = j["scenes"].list.compactMap { s -> Look? in
+            guard let id = s["id"].string else { return nil }
+            let name = s["name"].text ?? id
+            // a scene named after the effect it runs ("Enchant") is on while that effect is
+            return Look(id: id, name: name, isActive: isOn && (picked == id || (picked == nil && now.map(key) == key(name))))
+        }
+        // such a scene takes the effect's place, so there aren't two buttons with one name
+        let taken = Set(scenes.map { key($0.name) }).union(["sunrise", "sunset"])
+        return scenes + effects.filter { !taken.contains(key($0)) }.map { Look(id: $0, name: Fmt.sentence($0), isActive: isOn && (picked ?? now) == $0) }
     }
 
     // MARK: blinds

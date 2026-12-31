@@ -35,6 +35,10 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(t.looks.filter(\.isActive).map(\.id), ["scene.tokyo"])
         t.state = "off"
         XCTAssertTrue(t.looks.allSatisfy { !$0.isActive })
+        // a scene named after an effect replaces it, and is on while it runs
+        let e = Tile(j: try json(#"{"entity":"light.f","name":"F","state":"on","scenes":[{"id":"scene.e","name":"Enchant"}],"attributes":{"effect":"enchant","effect_list":["off","enchant","prism"]}}"#))
+        XCTAssertEqual(e.looks.map(\.id), ["scene.e", "prism"])
+        XCTAssertEqual(e.looks.filter(\.isActive).map(\.id), ["scene.e"])
         XCTAssertEqual(Tile(j: ["entity": "switch.a", "state": "on"]).looks, [])
     }
 
