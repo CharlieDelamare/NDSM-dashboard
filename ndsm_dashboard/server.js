@@ -953,7 +953,9 @@ async function homeAction(entity, action, value, single = false) {
   if (action === 'light_scene') {
     const all = HA_LIVE ? await haFetch('/api/states') : [];
     if (!tiles.some((t) => t.entity === entity && lightScenes(t, all).some((s) => s.id === value))) throw new Error('No such scene for ' + entity);
-    if (HA_LIVE) return void await haFetch('/api/services/scene/turn_on', { method: 'POST', body: JSON.stringify({ entity_id: value }) });
+    // scene.turn_on leaves a Hue scene's colours still; Hue's own action lets them drift, as Play does in the Hue app
+    const moves = all.find((s) => s.entity_id === value)?.attributes?.is_dynamic === true;
+    if (HA_LIVE) return void await haFetch(`/api/services/${moves ? 'hue/activate_scene' : 'scene/turn_on'}`, { method: 'POST', body: JSON.stringify({ entity_id: value, ...(moves ? { dynamic: true } : {}) }) });
     Object.assign(demoState[entity], { state: 'on' }); demoState[entity].attributes.effect = null; return;
   }
   // a group tile acts on all its entities
