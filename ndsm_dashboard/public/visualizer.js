@@ -230,6 +230,40 @@
     img.src = url;
   }
 
+  // ---------------------------------------------------------------- sharpness
+  // How many lines to draw: as many as the screen has, fewer if its chip can't keep up (projectors are slow),
+  // and back up when it can. Fed the time of every frame; "lines" changes at most every 3 seconds.
+  class Sharpness {
+    constructor(max, start) { this.max = max; this.lines = Math.round(clamp(start || Math.min(max, 1440), Math.min(360, max), max)); this.goal = 45; this.fps = 60; this.roof = Infinity; this.wait = 20; this.reset(); this.from = null; this.good = 0; this.since = 0; }
+    reset() { this.time = 0; this.n = 0; }
+    limit(max) { this.max = max; this.lines = Math.min(this.lines, max); this.reset(); }
+    // one frame, in seconds; true if "lines" changed
+    frame(s) {
+      if (s > 0.25) return false; // a hidden window or a hiccup, not a slow chip
+      this.time += s; this.n++; this.since += s;
+      if (this.time < 3) return false;
+      const fps = this.fps = this.n / this.time, was = this.lines; this.reset();
+      if (fps < this.goal) {
+        this.good = 0;
+        if (!this.from) this.from = { fps, lines: was, steps: 0 };
+        else if (this.from.steps >= 2 && fps < this.from.fps * 1.1) {
+          // fewer lines didn't help, so the screen itself runs at this rate (an iPad saving battery: 30)
+          this.goal = fps * 0.8; this.lines = this.from.lines; this.from = null; this.roof = Infinity;
+          return this.lines !== was;
+        }
+        this.roof = was; this.since = 0;
+        this.from.steps++;
+        this.lines = Math.max(Math.min(360, this.max), Math.round(was * 0.8));
+      } else {
+        this.from = null;
+        // each time it turns out too much, wait longer before trying again: 20 s, 40 s ... 10 minutes
+        if (this.since > this.wait) { if (this.roof < Infinity) this.wait = Math.min(600, this.wait * 2); this.roof = Infinity; this.since = 0; }
+        if (++this.good >= 3 && was < this.max && was * 1.25 < this.roof) { this.good = 0; this.lines = Math.min(this.max, Math.round(was * 1.25)); }
+      }
+      return this.lines !== was;
+    }
+  }
+
   // ---------------------------------------------------------------- drawing
   const canvas = $('c');
   const opts = { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' };
@@ -245,7 +279,8 @@
   `;
   // sound history: x = band (low to high), age = 0 (now) to 1 (about 2.8 s ago)
   const HIST = `uniform sampler2D uHist;
-    float heard(float band, float age) { return texture2D(uHist, vec2(clamp(band, 0.0, 1.0) * 0.96875 + 0.015625, uRow - age * 0.96)).r; }
+    float heard(float band, float age) { return texture2D(uHist, vec2(clamp(band, 0.0, 1.0) * 0.9921875 + 0.00390625, uRow - age * 0.96)).r; }
+    float mid(float x) { return sqrt(x * x + 0.006) - 0.04; } // distance from the middle, without a corner there
     float soft(float band, float age) {
       return 0.28 * heard(band, age + 0.02) + 0.20 * (heard(band - 0.035, age + 0.03) + heard(band + 0.035, age + 0.03))
         + 0.16 * (heard(band - 0.075, age + 0.055) + heard(band + 0.075, age + 0.055));
@@ -268,7 +303,7 @@
   // -- silk: a bundle of threads that lies still when it's quiet and fans open with the music
   const silk = program(COMMON + HIST + `attribute vec4 a; varying vec4 vCol; varying float vS;
     float curve(float x, float r) {
-      float b = soft(abs(x) * 0.75, 0.14 * r + abs(x) * 0.35);
+      float b = soft(mid(x) * 0.75, 0.14 * r + mid(x) * 0.35);
       float env = pow(max(0.0, cos(x * 1.30)), 0.8);
       float base = sin(x * 1.9 + uFlow * 0.50) * 0.30 + sin(x * 3.1 - uFlow * 0.41 + r * 1.5) * 0.15;
       float fan = (r - 0.5) * (0.30 + 2.3 * b + 0.55 * uBass) * (0.62 + 0.38 * sin(x * 2.3 + uFlow * 0.31 + r * 1.7));
@@ -281,7 +316,7 @@
       vec2 n = normalize(vec2(-d, 0.01 * uAspect));
       float w = uPx * (1.3 + 0.5 * uKick * (1.0 - abs(r - 0.5)));
       gl_Position = vec4(x + n.x * a.z * w / uAspect, y + n.y * a.z * w, 0.0, 1.0);
-      float b = soft(abs(x) * 0.75, 0.14 * r + abs(x) * 0.35);
+      float b = soft(mid(x) * 0.75, 0.14 * r + mid(x) * 0.35);
       float glow = (0.12 + 0.75 * b + 0.10 * uBeat) * smoothstep(1.06, 0.35, abs(x));
       vCol = vec4(tint(r * 0.62 + x * 0.16 + uT * 0.012) * glow * uFade, 0.0); vS = a.z;
     }`, LINE_FS);
@@ -289,7 +324,7 @@
   // -- halo: rings on dark water; every sound starts at the middle and travels outward
   const halo = program(COMMON + HIST + `attribute vec4 a; varying vec4 vCol; varying float vS;
     vec3 at(float ang, float i) {
-      float m = abs(fract(ang / 6.2831853 + 0.25) * 2.0 - 1.0);
+      float m = 0.5 - 0.5 * sin(ang);
       float h = soft(m * 0.85, i);
       float rad = 0.20 + 1.30 * i + 0.03 * uKick * (1.0 - i);
       return vec3(cos(ang) * rad, h * sqrt(h) * (0.95 - 0.40 * i), sin(ang) * rad);
@@ -306,7 +341,7 @@
       vec2 d = (p2 - p) * vec2(uAspect, 1.0); d = d / max(length(d), 1e-5);
       float w = uPx * (2.3 - 0.8 * i);
       gl_Position = vec4(p + vec2(-d.y / uAspect, d.x) * a.z * w, 0.0, 1.0);
-      float m = abs(fract(ang / 6.2831853 + 0.25) * 2.0 - 1.0), h = soft(m * 0.85, i);
+      float m = 0.5 - 0.5 * sin(ang), h = soft(m * 0.85, i);
       float glow = (0.30 + 2.6 * h * h + 0.30 * uBeat * (1.0 - i)) * pow(1.0 - i, 0.9);
       vCol = vec4(mix(tint(i * 0.55 + uT * 0.015), vec3(1.0), 0.35 * h * h * h) * glow * uFade, 0.0); vS = a.z;
     }`, LINE_FS);
@@ -333,7 +368,7 @@
     float noise(float x, float s) { return 0.5 + 0.30 * sin(x * 5.0 + s * 0.35) + 0.20 * sin(x * 9.0 - s * 0.55); }
     vec2 ridge(float x, float i) {
       float age = 1.0 - i, z = 1.0 / (0.26 + 0.95 * age);
-      float m = abs(x), h = soft(m * 0.8, age);
+      float m = mid(x), h = soft(m * 0.8, age);
       float hill = (0.05 + 1.7 * h * h) * exp(-m * m * 1.5) * (0.75 + 0.5 * noise(x, i * 40.0));
       return vec2(x * (0.55 + 0.27 * z), -0.02 - 0.29 * (z - 0.82) + hill * (0.17 + 0.13 * z));
     }
@@ -346,7 +381,7 @@
       vec2 d = (ridge(x + 0.01, i) - p) * vec2(uAspect, 1.0); d /= max(length(d), 1e-5);
       float w = uPx * (0.9 + 1.5 * i);
       gl_Position = vec4(p + vec2(-d.y / uAspect, d.x) * a.z * w, 0.0, 1.0);
-      float h = heard(abs(x) * 0.8, 1.0 - i);
+      float h = heard(mid(x) * 0.8, 1.0 - i);
       float glow = (0.30 + 1.9 * h * exp(-x * x * 1.2) + 0.10 * uBeat * i) * (0.30 + 0.70 * i) * smoothstep(1.35, 0.5, abs(x));
       vCol = vec4(mix(tint(i * 0.45 + 0.05), vec3(1.0), 0.25 * h * h) * glow * uFade, 0.6); vS = a.z;
     }`, LINE_FS);
@@ -394,24 +429,32 @@
   const quad = buffer([-1, -1, 1, -1, -1, 1, 1, 1]);
   const points = (() => { const o = []; let s = 11; const r = () => (s = (s * 16807) % 2147483647) / 2147483647; for (let i = 0; i < 7000 * 4; i++) o.push(r()); return { b: buffer(o), n: 7000, mode: gl.POINTS }; })();
   const LOOK = { // how the last frame is carried over: [zoom, turn, x, y], how much stays, how much it curls
-    silk: { prog: silk, geo: strips(44, 150), move: [0.9985, 0, 0, -0.0007], keep: 0.89, curl: 0.0007, glow: 0.75 },
-    halo: { prog: halo, geo: strips(46, 200), move: [0.995, 0, 0, 0], keep: 0.80, curl: 0, glow: 0.8 },
+    silk: { prog: silk, geo: strips(44, 150), fine: strips(44, 300), move: [0.9985, 0, 0, -0.0007], keep: 0.89, curl: 0.0007, glow: 0.75 },
+    halo: { prog: halo, geo: strips(46, 200), fine: strips(46, 400), move: [0.995, 0, 0, 0], keep: 0.80, curl: 0, glow: 0.8 },
     drift: { prog: drift, geo: points, move: [0.9975, 0.0009, 0, 0], keep: 0.93, curl: 0.0016, glow: 0.9 },
-    horizon: { prog: horizon, geo: strips(40, 170, true), move: null, keep: 0, curl: 0, glow: 0.7 },
+    horizon: { prog: horizon, geo: strips(40, 170, true), fine: strips(40, 320, true), move: null, keep: 0, curl: 0, glow: 0.7 },
   };
 
-  const histTex = gl.createTexture(), HW = NB, HH = 64, FINE = GL2 && HDR, hist = new (FINE ? Float32Array : Uint8Array)(HW * HH * 4); // whole steps of 1/255 would show in slow waves
+  const histTex = gl.createTexture(), HW = NB * 4, HH = 64, FINE = GL2 && HDR, hist = new (FINE ? Float32Array : Uint8Array)(HW * HH * 4); // whole steps of 1/255 would show in slow waves
   gl.bindTexture(gl.TEXTURE_2D, histTex);
   gl.texImage2D(gl.TEXTURE_2D, 0, FINE ? gl.RGBA16F : gl.RGBA, HW, HH, 0, gl.RGBA, FINE ? gl.FLOAT : gl.UNSIGNED_BYTE, hist);
   for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.REPEAT]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
   let row = 0, rowTime = 0;
   const ROW_S = 0.045;
-  function writeRow(r) { for (let b = 0; b < NB; b++) hist[(r * HW + b) * 4] = clamp(an.bands[b], 0, 1) * (FINE ? 1 : 255); }
+  // four points per band along a smooth curve (a cubic B-spline), so that sharp lines show no corners
+  function writeRow(r) {
+    const at = (i) => an.bands[clamp(i, 0, NB - 1)];
+    for (let k = 0; k < HW; k++) {
+      const x = (k / (HW - 1)) * (NB - 1), i = Math.floor(x), f = x - i, g = 1 - f;
+      const v = (g ** 3 * at(i - 1) + (3 * f ** 3 - 6 * f * f + 4) * at(i) + (3 * g ** 3 - 6 * g * g + 4) * at(i + 1) + f ** 3 * at(i + 2)) / 6;
+      hist[(r * HW + k) * 4] = clamp(v, 0, 1) * (FINE ? 1 : 255);
+    }
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, r, HW, 1, gl.RGBA, FINE ? gl.FLOAT : gl.UNSIGNED_BYTE, hist.subarray(r * HW * 4, (r + 1) * HW * 4));
+  }
   function pushHistory(dt) {
     rowTime += dt;
-    while (rowTime >= ROW_S) { rowTime -= ROW_S; row = (row + 1) % HH; writeRow(row); }
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, histTex);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, HW, HH, gl.RGBA, FINE ? gl.FLOAT : gl.UNSIGNED_BYTE, hist);
+    while (rowTime >= ROW_S) { rowTime -= ROW_S; row = (row + 1) % HH; writeRow(row); }
   }
 
   function target(w, h) {
@@ -426,17 +469,28 @@
     return { tex, fb, w, h };
   }
   const drop = (t) => { if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fb); } };
-  // Starts sharp and steps down if the screen's chip can't keep up (projectors are slow).
-  let lines = Number(q.get('lines')) || 900, A, B, G1, G2, aspect = 16 / 9;
+  const copy = program(QUAD, 'precision highp float; varying vec2 v; uniform sampler2D uTex; void main() { gl_FragColor = texture2D(uTex, v); }');
+  // Up to the screen's own pixels, or about 4K. The sharpness that worked is remembered on this screen.
+  const MAX_PIXELS = 8.3e6, KEPT = 'visualizerLines', fixed = Number(q.get('lines')) || 0;
+  let A, B, G1, G2, halves = [], aspect = 16 / 9, sharp = null;
   function resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2), H = Math.round(Math.min(innerHeight * dpr, 1080)), W = Math.max(2, Math.round((H * innerWidth) / Math.max(1, innerHeight)));
-    canvas.width = W; canvas.height = H; aspect = W / H;
-    const h = Math.min(lines, H), w = Math.round(h * aspect);
-    [A, B, G1, G2].forEach(drop);
-    A = target(w, h); B = target(w, h); G1 = target(w >> 2, h >> 2); G2 = target(w >> 2, h >> 2);
+    const dpr = window.devicePixelRatio || 1, w0 = Math.max(2, innerWidth * dpr), h0 = Math.max(2, innerHeight * dpr), k = Math.min(1, Math.sqrt(MAX_PIXELS / (w0 * h0)));
+    const W = Math.round(w0 * k), H = Math.round(h0 * k);
+    if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+    aspect = W / H;
+    if (!sharp) { let kept = 0; try { kept = Number(localStorage.getItem(KEPT)); } catch { /* private window */ } sharp = new Sharpness(H, kept); } else sharp.limit(H);
+    retarget();
   }
-  addEventListener('resize', resize); resize();
-
+  function retarget() {
+    const h = Math.min(fixed || sharp.lines, canvas.height), w = Math.round(h * aspect), old = A;
+    [B, G1, G2, ...halves].forEach(drop); halves = [];
+    A = target(w, h); B = target(w, h);
+    // the glow is a soft copy about 225 lines high, reached by halving so that thin lines don't flicker in it
+    let gw = w >> 1, gh = h >> 1;
+    while (gh > 340) { halves.push(target(gw, gh)); gw >>= 1; gh >>= 1; }
+    G1 = target(gw, gh); G2 = target(gw, gh);
+    if (old) { gl.disable(gl.BLEND); uni(copy, {}); bind(0, old.tex); full(copy, A); drop(old); } // keep the trails
+  }
   const uni = (p, set) => { gl.useProgram(p.p); for (const [k, v] of Object.entries(set)) { const l = p.u[k]; if (l === undefined) continue; if (typeof v === 'number') gl.uniform1f(l, v); else gl[`uniform${v.length}fv`](l, v); } };
   const bind = (unit, tex) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex); };
   function full(p, to) {
@@ -444,6 +498,7 @@
     gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
   gl.enableVertexAttribArray(0);
+  addEventListener('resize', resize); resize();
 
   // ---------------------------------------------------------------- which scene
   const pinned = SCENES.includes(q.get('scene')) ? q.get('scene') : null;
@@ -453,7 +508,7 @@
 
   // ---------------------------------------------------------------- every frame
   const src = DEMO ? new Demo() : new Relay();
-  let last = performance.now(), T = 0, flow = 0, quiet = 0, awake = 1, slow = 0, frames = 0, fps = 60, checked = last;
+  let last = performance.now(), T = 0, flow = 0, quiet = 0, awake = 1, checked = last;
   function frame(t) {
     requestAnimationFrame(frame);
     const real = Math.max(0.001, (t - last) / 1000), dt = Math.min(0.05, real); last = t;
@@ -472,30 +527,34 @@
 
     const look = LOOK[scene], f = fade * fade * (3 - 2 * fade) * awake;
     // The newest row arrives in steps; sliding between rows keeps the movement smooth.
-    const u = { uT: T, uFlow: flow, uBass: an.bass, uMid: an.mid, uHigh: an.high, uLevel: an.level, uKick: an.kick, uBeat: an.beat, uFade: f, uAspect: aspect,
-      uPx: 1 / Math.min(A.h, 720), uRes: A.h, uRow: (row + 0.5 - 1 + rowTime / ROW_S) / HH, uC1: pal.now[0], uC2: pal.now[1], uC3: pal.now[2] };
+    // finer threads on a sharper picture, brighter to make up for it; about 1.5 to 3 pixels wide
+    const thin = clamp(A.h, 360, 720) + clamp(A.h - 720, 0, 1440) * 0.42, geo = (A.h > 800 && look.fine) || look.geo;
+    const px = look.geo === points ? 1.15 / Math.min(A.h, 720) : 1 / thin; // sparks keep their size
+    const u = { uT: T, uFlow: flow, uBass: an.bass, uMid: an.mid, uHigh: an.high, uLevel: an.level, uKick: an.kick, uBeat: an.beat, uFade: f * Math.max(1, thin / 720) ** 0.8, uAspect: aspect,
+      uPx: px, uRes: A.h, uRow: (row + 0.5 - 1 + rowTime / ROW_S) / HH, uC1: pal.now[0], uC2: pal.now[1], uC3: pal.now[2] };
     gl.disable(gl.BLEND);
     if (look.move) {
       // written for 60 frames a second; k keeps the trails the same length at any rate
       const k = dt * 60;
       uni(trail, { uMove: [1 + (look.move[0] - 1) * k * (1 + 1.6 * an.bass), look.move[1] * k, look.move[2] * k, look.move[3] * k], uKeep: look.keep ** k, uAspect: aspect, uT: T, uCurl: look.curl * k, uFloor: HDR ? 0 : 0.6 / 255 });
       bind(0, A.tex); full(trail, B);
-    } else { uni(moon, u); full(moon, B); }
+    } else { uni(moon, { ...u, uFade: f }); full(moon, B); }
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); // alpha 0 adds light, alpha 1 covers
     bind(0, histTex); uni(look.prog, u);
-    gl.bindBuffer(gl.ARRAY_BUFFER, look.geo.b); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0); gl.drawArrays(look.geo.mode, 0, look.geo.n);
+    gl.bindBuffer(gl.ARRAY_BUFFER, geo.b); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0); gl.drawArrays(geo.mode, 0, geo.n);
     gl.disable(gl.BLEND);
     [A, B] = [B, A];
-    uni(blur, { uStep: [2 / G1.w, 0] }); bind(0, A.tex); full(blur, G1);
-    uni(blur, { uStep: [0, 1.6 / G1.h] }); bind(0, G1.tex); full(blur, G2);
+    let from = A;
+    for (const half of halves) { uni(copy, {}); bind(0, from.tex); full(copy, half); from = half; }
+    const spread = G1.h / 225; // the same glow on every screen, however many lines
+    uni(blur, { uStep: [2 * spread / G1.w, 0] }); bind(0, from.tex); full(blur, G1);
+    uni(blur, { uStep: [0, 1.6 * spread / G1.h] }); bind(0, G1.tex); full(blur, G2);
     uni(finish, { uT: T, uGlowAmt: look.glow }); gl.uniform1i(finish.u.uGlow, 1); bind(1, G2.tex); bind(0, A.tex); full(finish, null);
 
-    // too slow for this screen: fewer lines, down to 360
-    frames++; slow += real;
+    if (sharp.frame(real) && !fixed) { retarget(); try { localStorage.setItem(KEPT, sharp.lines); } catch { /* private window */ } }
     if (t - checked > 3000) {
-      fps = frames / slow; checked = t; frames = 0; slow = 0;
-      if (fps < 40 && lines > 360 && !q.has('lines') && document.visibilityState === 'visible') { lines = Math.max(360, Math.round(lines * 0.8)); resize(); }
-      if (q.has('stats')) $('msg').textContent = `${scene} · ${fps.toFixed(0)} fps · ${A.h} lines · ${HDR ? 'HDR' : '8-bit'} · clock ${DEMO ? '-' : src.offset === null ? 'not synced' : 'synced'} · ahead ${(src.ahead || 0).toFixed(2)} s · delay ${live.delayMs} ms · beats ${t - an.seenBeats < 3000 && an.seenBeats ? 'song' : 'bass'}`;
+      checked = t;
+      if (q.has('stats')) $('msg').textContent = `${scene} · ${sharp.fps.toFixed(0)} fps · ${A.w}×${A.h} of ${canvas.width}×${canvas.height} · ${HDR ? 'HDR' : '8-bit'} · clock ${DEMO ? '-' : src.offset === null ? 'not synced' : 'synced'} · ahead ${(src.ahead || 0).toFixed(2)} s · delay ${live.delayMs} ms · beats ${t - an.seenBeats < 3000 && an.seenBeats ? 'song' : 'bass'}`;
     }
   }
 
