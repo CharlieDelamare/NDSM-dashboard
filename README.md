@@ -135,7 +135,9 @@ The same address works on a phone. Under 700 px wide the dashboard switches to a
 
 **If Show on projector doesn't work**, open `http://<pi-ip>:8080/visualizer.html` in a web browser on the projector instead. It's opened with [DashCast](https://github.com/madmod/dashcast), a public Google Cast app that shows web pages; the projector loads that app from the internet, then the visualizer from the Pi.
 
-To try the scenes without music: `/visualizer.html?demo`. Add `?stats` to see the frame rate and sync.
+It draws at the full resolution of the screen it is on (up to 4K), and lowers that by itself where the device can't keep up.
+
+To try the scenes without music: `/visualizer.html?demo`. Add `?stats` to see the frame rate, resolution and sync (`?demo&stats` for both).
 
 ## 6. Check it works
 
