@@ -22,6 +22,9 @@ final class Store {
     var tab: RootView.Tab = .home
     var isWide = false
     var showsGallery = false
+    var showsPlan = false
+    var isArranging = false
+    private(set) var plan: FloorPlan?
     var towardsHome = UserDefaults.standard.bool(forKey: "towardsHome") {
         didSet { UserDefaults.standard.set(towardsHome, forKey: "towardsHome"); Task { await loadFerries() } }
     }
@@ -72,7 +75,25 @@ final class Store {
         catch is CancellationError {}
         catch { errors[name] = error.localizedDescription }
     }
-    private func loadConfig() async { await load("Settings") { config = try await API.get("/api/config") } }
+    private func loadConfig() async {
+        await load("Settings") { config = try await API.get("/api/config") }
+        await loadPlan()
+    }
+    /// Quietly: a dashboard without a floor plan just has no button for it.
+    func loadPlan() async {
+        guard !isArranging, let j = try? await API.get("/api/floorplan") else { return }
+        plan = FloorPlan(j["plan"])
+    }
+    func savePlan(_ p: FloorPlan) async -> Bool {
+        do {
+            plan = FloorPlan(try await API.post("/api/floorplan", p.json)["plan"]) ?? p
+            say("Floor plan saved")
+            return true
+        } catch {
+            say("Not saved: \(error.localizedDescription)")
+            return false
+        }
+    }
     private func loadWeather() async { await load("Weather") { weather = Weather(try await API.get("/api/weather")) } }
     private func loadFerries() async {
         await load("Ferries") {
@@ -391,11 +412,11 @@ final class Store {
     private var lastTouch = Date()
     func touched() { lastTouch = Date() }
     private func checkIdle() {
-        guard !saverOn, isWide, UIDevice.current.userInterfaceIdiom == .pad, !showsGallery,
+        guard !saverOn, !isArranging, isWide, UIDevice.current.userInterfaceIdiom == .pad, !showsGallery,
               UserDefaults.standard.object(forKey: "screensaver") as? Bool ?? true else { return }
         var limit = config["screensaver"]["idleSeconds"].number ?? 30
         guard limit > 0 else { return }
-        if sheet != nil { limit = max(limit, 120) } // time to read the calendar
+        if sheet != nil || showsPlan { limit = max(limit, 120) } // time to read the calendar
         if Date().timeIntervalSince(lastTouch) >= limit { sheet = nil; saverOn = true }
     }
 
@@ -412,6 +433,7 @@ final class Store {
             case "music": tab = .music
             case "now": tab = .now
             case "gallery", "gallery-full", "gallery-light": showsGallery = true
+            case "plan", "plan-edit": showsPlan = true
             case "light": sheet = tile(.toggle)
             case "blinds": sheet = tile(.cover)
             case "scenes": sheet = home?.scenes.keys.first.map { .scenes($0) }

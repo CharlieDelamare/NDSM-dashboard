@@ -32,9 +32,10 @@ struct HomeView: View {
             }
             Spacer(minLength: 0)
             AlertButton()
-            if !store.config["switchGuide"].list.isEmpty { RoundButton(symbol: "info.circle", label: "What the switches do") { store.sheet = .guide } }
+            if store.plan != nil { RoundButton(symbol: "map", label: "Floor plan") { store.showsPlan = true } }
             RoundButton(symbol: "calendar", label: "Shared calendar") { store.sheet = .calendar }
             Menu {
+                if !store.config["switchGuide"].list.isEmpty { Button("What the switches do", systemImage: "info.circle") { store.sheet = .guide } }
                 if !store.config["share"].list.isEmpty { Button("Wi-Fi QR code", systemImage: "qrcode") { store.sheet = .share } }
                 Button("Settings", systemImage: "gearshape") { store.sheet = .settings }
             } label: {
