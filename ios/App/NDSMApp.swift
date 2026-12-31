@@ -40,6 +40,7 @@ struct RootView: View {
             .onAppear { store.isWide = geo.size.width >= 700 }
             .onChange(of: geo.size.width) { _, w in store.isWide = w >= 700 }
         }
+        .accessibilityHidden(store.showsPlan) // VoiceOver stays on the floor plan
         .foregroundStyle(C.text)
         .sheet(item: $store.sheet) { sheet in
             SheetView(sheet: sheet)
@@ -48,6 +49,7 @@ struct RootView: View {
                 .preferredColorScheme(.dark)
                 .presentationBackground(C.panel)
         }
+        .overlay { if store.showsPlan { PlanView().transition(.opacity) } }
         .overlay(alignment: .bottom) {
             if let t = store.toast {
                 Text(t).font(.subheadline.weight(.semibold)).padding(.horizontal, 18).padding(.vertical, 11)
@@ -56,6 +58,7 @@ struct RootView: View {
         }
         .overlay { if store.saverOn { SaverView() } }
         .animation(.easeInOut(duration: 0.25), value: store.toast)
+        .animation(.easeInOut(duration: 0.2), value: store.showsPlan)
         .animation(.easeInOut(duration: 0.4), value: store.saverOn)
         .statusBarHidden(store.saverOn)
         .persistentSystemOverlays(store.saverOn ? .hidden : .automatic)
