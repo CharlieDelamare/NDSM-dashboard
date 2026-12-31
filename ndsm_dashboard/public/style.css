@@ -822,7 +822,8 @@ html.modal-open, html.modal-open body { position: fixed; inset: 0; width: 100%; 
 .s-row { text-align: left; }
 
 /* switch guide sheet (info button on the Home heading) */
-.icon-btn.h-btn:not([hidden]) ~ .icon-btn.h-btn { margin-left: 10px; }
+.icon-btn.h-btn:not([hidden]) ~ .icon-btn.h-btn { margin-left: 0; } /* the heading's own gap; up to four fit */
+#home-panel h2 .icon-btn.h-btn { width: 40px; height: 40px; }
 .is-card.wide { width: min(820px, 94vw); }
 .sg-sw { border-top: 1px solid var(--edge); padding: 14px 0 6px; }
 .sg-name { font-family: var(--serif); font-size: 22px; margin-bottom: 8px; }
@@ -1127,4 +1128,57 @@ html.modal-open, html.modal-open body { position: fixed; inset: 0; width: 100%; 
   .cal-dots { display: flex; gap: 3px; height: 5px; }
   .cal-dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--emerald); }
   .cal-list { padding: 14px; }
+}
+
+/* ---------------------------------------------------------------- floor plan
+   Full screen, like the calendar. The rooms are one drawing; the lights and blinds are buttons on top. */
+#plan { position: fixed; inset: 0; z-index: 90; background: var(--bg); display: flex; flex-direction: column; gap: 14px;
+  padding: max(16px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left)); }
+#plan .x-close { width: 44px; height: 44px; }
+#plan-edit { display: flex; align-items: center; gap: 8px; }
+#plan-edit svg.i { width: 18px; height: 18px; }
+#plan.editing #plan-edit { background: var(--emerald); color: var(--bg); }
+.plan-area { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+.plan-map { position: relative; flex: none; touch-action: manipulation; -webkit-touch-callout: none; }
+.plan-map svg:not(.i) { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.pl-room { fill: var(--panel); }
+.pl-room.outside { fill: transparent; }
+.pl-room.tap { cursor: pointer; }
+.pl-room.tap:active { fill: var(--panel-2); }
+.pl-fix { fill: rgba(239, 232, 220, .05); stroke: rgba(239, 232, 220, .14); stroke-width: 2; pointer-events: none; }
+.pl-glow { pointer-events: none; }
+.pl-wall, .pl-door, .pl-window { fill: none; pointer-events: none; }
+.pl-wall { stroke: #4b5a51; stroke-width: 10; stroke-linejoin: round; }
+.pl-wall.outside { stroke-width: 4; stroke-dasharray: 14 10; }
+.pl-door { stroke: var(--panel); stroke-width: 11; }
+.pl-window { stroke: var(--blue); stroke-width: 5; stroke-linecap: round; }
+.pl-name { position: absolute; transform: translate(-50%, -50%); font-family: var(--serif); font-size: 18px; font-weight: 600; line-height: 1.15; text-align: center; white-space: nowrap; pointer-events: none; text-shadow: 0 1px 6px var(--bg); }
+.pl-name span { display: block; font: 600 12px/1.3 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; }
+.pl-dot { position: absolute; width: 46px; height: 46px; margin: -23px 0 0 -23px; padding: 0; border: 0; background: none; color: var(--text); font: inherit; cursor: pointer; }
+.pl-dot i { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; border-radius: 50%; background: var(--panel-2); border: 1px solid rgba(239, 232, 220, .16); color: var(--muted); }
+.pl-dot svg.i { width: 22px; height: 22px; }
+.pl-dot b { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 2px; font-size: 11px; font-weight: 600; white-space: nowrap; pointer-events: none; text-shadow: 0 0 4px var(--bg), 0 0 4px var(--bg); }
+.pl-dot.lit i { background: #4a3527; color: var(--rust-light); }
+.pl-dot.light.lit i { background: var(--glow); color: #2a1c10; border-color: transparent; box-shadow: 0 0 18px var(--glow); }
+.pl-dot.gone { opacity: .4; }
+.pl-dot:active i { transform: scale(.94); }
+#plan.editing .pl-dot { touch-action: none; cursor: grab; }
+#plan.editing .pl-dot i { border: 2px dashed var(--ochre); }
+.pl-dot.ghost { position: fixed; z-index: 2; pointer-events: none; }
+.plan-tray { flex: none; min-height: 84px; display: flex; align-items: center; gap: 46px; padding: 10px 24px 20px; border-radius: 24px; background: var(--panel); border: 1px solid var(--edge); color: var(--muted); overflow-x: auto; }
+.plan-tray > span { flex: none; font-weight: 600; }
+.plan-tray .pl-dot { position: relative; flex: none; margin: 0; }
+.pl-pick { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+.pl-pick button { min-height: 50px; border: 0; border-radius: 16px; background: var(--panel-2); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+.pl-pick button.on { background: var(--emerald-deep); }
+/* a phone: smaller dots, no names under them */
+.plan-map.small .pl-dot { width: 32px; height: 32px; margin: -16px 0 0 -16px; }
+.plan-map.small .pl-dot svg.i { width: 17px; height: 17px; }
+.plan-map.small .pl-dot b { display: none; }
+.plan-map.small .pl-name { font-size: 12px; width: min-content; white-space: normal; }
+.plan-map.small .pl-name span { font-size: 10px; }
+@media (max-width: 699px) {
+  #plan { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); gap: 10px; }
+  #plan .x-close { width: 40px; height: 40px; }
+  #plan .cal-name { white-space: normal; }
 }

@@ -22,6 +22,7 @@ A full-screen dashboard for a wall-mounted iPad, laid out for the **iPad Pro 12.
 - **Right, home controls**, grouped by room with Living room first. Tiles show their icon on top with the name and state below. This column also has the washing machine, whose tile turns green when the wash is done.
 - **Wi-Fi QR button** at the top right of the Home tile: guests scan it to join the Wi-Fi.
 - **Calendar button** next to it: your shared calendar, a month at a time, with what's coming up beside it.
+- **Floor plan button** next to that: your home from above, with your lights and blinds where they are. Tap a room to switch all its lights, tap a light or blind to switch it (a group such as "Main blinds" is one button, as on the Home tiles), press and hold for brightness, colour and scenes. The button appears once there is a [floor plan](#how-things-work).
 - **Bottom of the Home tile:** any data errors.
 - **Three equal columns** on the iPad in landscape: clock, weather and ferries; music; home.
 - **Screensaver:** a calm, dim clock screen after a few idle minutes, the same day and night.
@@ -253,6 +254,12 @@ The `icon` of a tile, speaker or music button is the name of a line icon:
 - **Fresh events:** opening the calendar asks Home Assistant for the latest version, at most every 5 minutes. Google can take a while to put a new event in the iCal address.
 - **Read only:** add and change events in Google Calendar.
 - **Privacy:** anyone on your Wi-Fi who opens the dashboard can see the events' titles, times and places. Keep the secret address to yourself: whoever has it can read the calendar.
+
+**Floor plan.**
+- **Setting it up:** put a `floorplan.json` next to `config.json` and restart the add-on. [`floorplan.example.json`](ndsm_dashboard/floorplan.example.json) shows the format: `size` is the width and height in centimetres, and each room in `rooms` is a list of corners measured from the top left. `room` is the room's name in `tiles`, `label` moves the room's name, `"outside": true` is for a balcony. `windows` and `doors` are lines (`[x1, y1, x2, y2]`), `fixtures` are blocks such as a kitchen counter (`[x, y, width, height]`).
+- **Moving things:** tap **Arrange** and drag each light or blind to where it really is, or to the bottom to take it off the plan. Tap a room there to change which room it is. **Save** keeps it for every screen.
+- **New devices:** a light you add to `tiles` shows up in the middle of its room by itself.
+- **Privacy:** the plan is a map of your home, so it stays in the add-on's config folder on the Pi. Don't commit it.
 
 **Wi-Fi QR code.**
 - **Setting it up:** in `config.json`, fill in the `share` entry with your network name (`ssid`) and `password`, then restart the add-on. A guest network is best. The button only appears when there is a `share` entry.

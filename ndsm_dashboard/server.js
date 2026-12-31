@@ -1179,6 +1179,46 @@ const sharePublic = () => share.map((it, i) => ({
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.json': 'application/json' };
 
 // ---------------------------------------------------------------- shared calendar
+// ---------------------------------------------------------------- floor plan
+// The home's rooms as shapes in centimetres, and where each light and blind sits. It's kept in floorplan.json
+// next to config.json (not in the code: it's a map of someone's home) and saved from the page's Arrange
+// button. The dashboard has no login, so what comes in is rebuilt from known keys and numbers in range.
+const FLOORPLAN_PATH = path.join(path.dirname(CONFIG_PATH), 'floorplan.json');
+function cleanPlan(p) {
+  const num = (v, hi) => { if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > hi) throw new Error('Floor plan: a number is missing or out of range'); return Math.round(v); };
+  const size = [num(p?.size?.[0], 10000), num(p?.size?.[1], 10000)];
+  if (Math.min(...size) < 100) throw new Error('Floor plan: size is too small');
+  const at = (a) => [num(a?.[0], size[0]), num(a?.[1], size[1])];
+  const list = (v, max) => { if (v == null) return []; if (!Array.isArray(v) || v.length > max) throw new Error('Floor plan: too many parts'); return v; };
+  const text = (v) => String(v ?? '').slice(0, 40);
+  const line = (l) => [...at(l), ...at(l?.slice?.(2))];
+  const isId = (e) => /^[a-z_]+\.[a-z0-9_]+$/.test(e);
+  const items = Object.entries(p.items || {}).filter(([e]) => isId(e));
+  if (items.length > 100) throw new Error('Floor plan: too many devices');
+  const rooms = list(p.rooms, 40).map((r) => {
+    if (!Array.isArray(r?.points) || r.points.length < 3) throw new Error('Floor plan: a room needs at least 3 corners');
+    return { name: text(r.name), ...(r.room ? { room: text(r.room) } : {}), ...(r.label ? { label: at(r.label) } : {}),
+      ...(r.outside ? { outside: true } : {}), points: list(r.points, 40).map(at) };
+  });
+  if (!rooms.length) throw new Error('Floor plan: no rooms');
+  return { size, rooms, windows: list(p.windows, 60).map(line), doors: list(p.doors, 60).map(line),
+    fixtures: list(p.fixtures, 60).map((f) => [...at(f), num(f[2], size[0]), num(f[3], size[1])]),
+    // null: taken off the plan by hand, so it isn't put back in its room by itself
+    items: Object.fromEntries(items.map(([e, v]) => [e, v === null ? null : at(v)])) };
+}
+let floorplan = (() => {
+  const read = (f) => { try { return cleanPlan(JSON.parse(fs.readFileSync(f, 'utf8'))); } catch (e) { if (e.code !== 'ENOENT') console.error(f + ':', e.message); return null; } };
+  return read(FLOORPLAN_PATH) || (HA_LIVE ? null : read(path.join(ROOT, 'floorplan.example.json')));
+})();
+async function saveFloorplan(p) {
+  const plan = cleanPlan(p);
+  if (HA_LIVE) { // written beside it first, so a power cut can't leave half a file
+    await fs.promises.writeFile(FLOORPLAN_PATH + '.new', JSON.stringify(plan));
+    await fs.promises.rename(FLOORPLAN_PATH + '.new', FLOORPLAN_PATH);
+  }
+  floorplan = plan;
+}
+
 // Read through Home Assistant (Remote Calendar or Google Calendar integration). Which one to show is
 // "calendar": { "entity": "calendar.…" } in config.json, or picked once on the dashboard and kept in
 // calendar.json. The dashboard has no login, so only that calendar can be read, and once it's picked
@@ -1446,6 +1486,11 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/calendar/choose' && req.method === 'POST') {
       await chooseCalendar(String((await readBody(req)).entity));
       return send(res, 200, { ok: true });
+    }
+    if (url.pathname === '/api/floorplan' && req.method === 'GET') return send(res, 200, { plan: floorplan });
+    if (url.pathname === '/api/floorplan' && req.method === 'POST') {
+      await saveFloorplan(await readBody(req));
+      return send(res, 200, { plan: floorplan });
     }
     if (url.pathname === '/api/art') return albumArt(url.searchParams.get('entity'), res);
     if (url.pathname === '/api/printer/camera') return printerCamera(url.searchParams.get('entity'), res);

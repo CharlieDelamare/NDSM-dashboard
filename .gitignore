@@ -4,3 +4,4 @@ node_modules/
 ios/Config/Local.xcconfig
 xcuserdata/
 ndsm_dashboard/visualizer.json
+floorplan.json
