@@ -21,6 +21,7 @@ struct SheetView: View {
         case .browse: BrowseView().presentationDetents([.large])
         case .inputs(let e):
             if let p = store.home?.players.first(where: { $0.entity == e }) { InputsView(player: p).presentationDetents([.medium]) }
+        case .visualizer: VisualizerView().presentationDetents(halfFirst).fittedOnPad()
         case .settings: SettingsView(isSetup: false).presentationDetents([.large])
         }
     }
