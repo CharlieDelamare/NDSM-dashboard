@@ -111,4 +111,23 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(CalendarView.days(all, from: "2026-12-30", to: "2027-03-01", max: 2).map(\.day), ["2026-12-30", "2026-12-31"])
         XCTAssertEqual(CalendarView.days([], from: "2026-12-30", to: "2027-03-01").count, 1)
     }
+
+    func testLargeRoomWidgetAlwaysFits() {
+        func grid(_ n: Int, _ height: CGFloat, columns: Int = 2) -> RoomGrid { RoomGrid(count: n, columns: columns, height: height) }
+        XCTAssertFalse(grid(6, 200).inLine)
+        XCTAssertEqual(grid(7, 200).columns, 2) // a fourth row fits once the icons are beside the names
+        XCTAssertTrue(grid(7, 200).inLine)
+        XCTAssertEqual(grid(9, 200).columns, 3)
+        for columns in [2, 4] {
+            for height in stride(from: CGFloat(100), through: 320, by: 5) {
+                for n in 1...30 {
+                    let g = grid(n, height, columns: columns), cells = g.shown + (g.hidden > 0 ? 1 : 0)
+                    let rows = CGFloat((cells + g.columns - 1) / g.columns)
+                    XCTAssertEqual(g.shown + g.hidden, n)
+                    XCTAssertNotEqual(g.hidden, 1) // "+1 more" would take the place of that one
+                    XCTAssertLessThanOrEqual(rows * (g.inLine ? 38 : 60) + (rows - 1) * 7, height)
+                }
+            }
+        }
+    }
 }

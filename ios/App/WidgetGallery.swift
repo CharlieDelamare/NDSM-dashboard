@@ -9,6 +9,7 @@ struct WidgetGallery: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
+                if UserDefaults.standard.string(forKey: "screen") == "gallery-full" { full(7, 364, 382); full(7, 338, 354); full(9, 364, 382); full(16, 364, 382) }
                 HStack(spacing: 14) { room(.systemSmall, 170, 170); now(.systemSmall, 170, 170) }
                 room(.systemMedium, 364, 170)
                 now(.systemMedium, 364, 170)
@@ -18,6 +19,17 @@ struct WidgetGallery: View {
             .padding(.vertical, 60).frame(maxWidth: .infinity)
         }
         .background(Color(hex: 0x4A5A66)).ignoresSafeArea()
+    }
+    /// A room with many lights and blinds, and two rows of scenes.
+    private func full(_ count: Int, _ w: CGFloat, _ h: CGFloat) -> some View {
+        let names = ["Big lamp", "Fairy lights", "Big Ball", "Bulb", "Main blinds", "Blind 3", "Kitchen blinds"]
+        var home = Home(["scenes": ["Living room": .array(["Together", "Evening", "Candle", "Fireplace", "Morning", "Movie"].map { ["name": .string($0)] })]])
+        home.tiles = (0..<count).map { i in
+            let blind = (4...6).contains(i)
+            return Tile(j: ["entity": .string("\(blind ? "cover" : "light").\(i)"), "name": .string(i < 7 ? names[i] : "Spot \(i - 6)"), "room": "Living room",
+                            "state": .string(blind ? "open" : "on"), "attributes": ["brightness": 255]])
+        }
+        return card(RoomWidgetView(room: "Living room", home: home, family: .systemLarge), w, h)
     }
     private func room(_ f: WidgetFamily, _ w: CGFloat, _ h: CGFloat) -> some View {
         card(RoomWidgetView(room: store.home?.rooms.first ?? "Home", home: store.home, family: f), w, h)
