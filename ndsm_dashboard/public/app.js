@@ -574,7 +574,6 @@
   const expect = {}; // entity -> { state, until }
   let lastHome = null;
   const reached = (want, st) => st === want || (want === 'open' && st === 'opening') || (want === 'closed' && st === 'closing');
-  const expectOne = {}; // the same for one lamp or blind of a group tile
   function expectState(t, state) { expect[t.entity] = { state, until: Date.now() + 6000 }; }
   // brightness and white or colour asked for, as Home Assistant reports them, so the tile shows them now
   function lightAttrs(v) {
@@ -599,11 +598,6 @@
       if (!x) continue;
       if ((reached(x.state, t.state) && attrsReached(x.attrs, t.attributes)) || Date.now() > x.until) delete expect[t.entity];
       else { t.state = x.state; if (x.attrs) t.attributes = { ...t.attributes, ...x.attrs }; }
-    }
-    for (const x of h.tiles.flatMap((t) => [...(t.lamps || []), ...(t.parts || [])])) {
-      const w = expectOne[x.entity];
-      if (!w) continue;
-      if (reached(w.state, x.state) || Date.now() > w.until) delete expectOne[x.entity]; else x.state = w.state;
     }
     // a scene just picked shows as the one on until the lights report it (or 6 s pass)
     if (sceneExpect && h.scenes && h.scenes[sceneExpect.room]) {
@@ -712,10 +706,8 @@
     // show the result now
     const list = lastHome ? lastHome.tiles : [];
     const t = list.find((x) => x.entity === entity);
-    const one = value?.single && list.flatMap((x) => [...(x.lamps || []), ...(x.parts || [])]).find((x) => x.entity === entity);
-    if (one) expectOne[entity] = { state: action === 'toggle' ? (one.state === 'on' ? 'off' : 'on') : action === 'open' ? 'open' : 'closed', until: Date.now() + 6000 };
-    else if (t && action === 'toggle') expectState(t, t.state === 'on' ? 'off' : 'on');
-    if (!one && t && (action === 'open' || action === 'close')) expectState(t, action === 'open' ? 'open' : 'closed');
+    if (t && action === 'toggle') expectState(t, t.state === 'on' ? 'off' : 'on');
+    if (t && (action === 'open' || action === 'close')) expectState(t, action === 'open' ? 'open' : 'closed');
     if (action === 'scene') {
       const sc = ((lastHome?.scenes || {})[value.room] || [])[value.i];
       if (sc) {
@@ -735,7 +727,7 @@
       if (Object.keys(v).length) expect[x.entity] = { state: 'on', attrs: lightAttrs(v), until: Date.now() + 6000 };
     }
     if (action === 'room_lights') for (const x of list) if (x.room === value.room && x.entity.startsWith('light.') && x.state !== 'unavailable') expectState(x, value.on ? 'on' : 'off');
-    const quick = (Object.keys(expect).length || one || sceneExpect) && ['toggle', 'open', 'close', 'room_lights', 'scene', 'lights_adjust'].includes(action);
+    const quick = (Object.keys(expect).length || sceneExpect) && ['toggle', 'open', 'close', 'room_lights', 'scene', 'lights_adjust'].includes(action);
     if (quick && lastHome) renderHome(lastHome);
     if (quick && action !== 'lights_adjust') [900, 2000, 4000].forEach((ms) => setTimeout(loadHome, ms)); // the colour wheel sends often: it asks for its own
     homeBusy = true;
@@ -1934,7 +1926,7 @@
 
   // ------------------------------------------------------------ floor plan
   // The home from above. Rooms are shapes in centimetres (floorplan.json), devices are the dashboard's own
-  // tiles, one dot per lamp or blind, and a lit lamp glows in its own colour inside its room. A device with no
+  // tiles, so a group (Main blinds, say) is one dot, and a lit lamp glows in its own colour inside its room. A device with no
   // saved place shows in the middle of its room, so a new tile turns up by itself. On an upright screen the
   // plan is turned a quarter so it fills it.
   let plan = null, planEdit = null, planDrag = null, planHold = null, planHeld = false;
@@ -1943,14 +1935,8 @@
     $('plan-btn').hidden = !plan;
   }
   const planNow = () => planEdit || plan;
-  // every lamp and blind on its own, with the tile it belongs to
-  const planDevices = () => (lastHome?.tiles || []).flatMap((t) => {
-    if (['scene', 'script', 'climate', 'sensor'].includes(tileKind(t))) return [];
-    const group = t.lamps || t.parts;
-    // "Living Room Blind 1" in the living room is "Blind 1"; "Hallway 2" stays as it is
-    const short = (n) => (n.toLowerCase().startsWith(t.room.toLowerCase() + ' ') && /[a-z]/i.test(n.slice(t.room.length)) ? n.slice(t.room.length + 1) : n);
-    return group ? group.map((x) => ({ ...x, name: short(x.name), tile: t, single: true, attributes: x.attributes || {} })) : [{ entity: t.entity, name: t.name, state: t.state, attributes: t.attributes, tile: t }];
-  });
+  const planDevices = () => (lastHome?.tiles || []).filter((t) => !['scene', 'script', 'climate', 'sensor'].includes(tileKind(t)))
+    .map((t) => ({ entity: t.entity, name: t.name, state: t.state, attributes: t.attributes, tile: t }));
   function inShape([x, y], pts) {
     let inside = false;
     for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
@@ -2039,10 +2025,10 @@
   addEventListener('resize', () => renderPlan());
 
   function planTap(d) {
-    const t = d.tile, kind = tileKind(t), one = d.single ? { single: true } : null;
+    const t = d.tile, kind = tileKind(t);
     if (d.state === 'unavailable') return toast(`${d.name} is unavailable`);
-    if (kind === 'toggle' || kind === 'purifier') return act(d.entity, 'toggle', one, null);
-    if (kind === 'cover') return act(d.entity, d.state === 'open' ? 'close' : 'open', one, null);
+    if (kind === 'toggle' || kind === 'purifier') return act(d.entity, 'toggle', null, null);
+    if (kind === 'cover') return act(d.entity, d.state === 'open' ? 'close' : 'open', null, null);
     if (t.printer) return openPrinter(t);
     if (kind === 'appliance') { const left = remainingMinutes(t.remaining); return toast(`${d.name}: ${left && planLit(d) ? `${left} min left` : d.state.replace(/_/g, ' ')}`); }
     if (kind === 'media_player' && planLit(d)) return act(d.entity, 'toggle', null, null);
