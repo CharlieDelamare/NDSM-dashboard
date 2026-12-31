@@ -432,12 +432,6 @@ async function homeState() {
       ...(t.entity.startsWith('cover.') && members(t).length > 1 ? { parts: members(t).map((e) => ({
         entity: e, name: states[e]?.attributes?.friendly_name || e, state: states[e]?.state ?? 'unavailable',
         position: states[e]?.attributes?.current_position ?? null })) } : {}),
-      // a group of lights: each one, for the floor plan
-      ...(t.entity.startsWith('light.') && members(t).length > 1 ? { lamps: members(t).map((e) => {
-        const a = states[e]?.attributes || {};
-        return { entity: e, name: a.friendly_name || e, state: states[e]?.state ?? 'unavailable',
-          attributes: { brightness: a.brightness, color_mode: a.color_mode, color_temp_kelvin: a.color_temp_kelvin, hs_color: a.hs_color } };
-      }) } : {}),
       // finished: the appliance's "complete" event (an event entity: its state is when it last fired)
       ...(readings(t) ? { readings: Object.fromEntries(Object.entries(readings(t)).map(([k, e]) => [k,
         HA_LIVE ? { state: states[e]?.state, unit: states[e]?.attributes?.unit_of_measurement }
@@ -926,7 +920,6 @@ async function coverPosition(entity, value) {
 }
 
 async function homeAction(entity, action, value, single = false) {
-  if (value?.single === true) single = true; // one lamp or blind of a group tile (the floor plan shows each)
   if (action === 'appliance') return applianceAction(entity, value);
   if (action === 'preset') {
     // purifier mode (auto, sleep, turbo...): only one of the fan's own preset modes
