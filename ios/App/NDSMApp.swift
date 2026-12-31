@@ -48,6 +48,7 @@ struct RootView: View {
                 .preferredColorScheme(.dark)
                 .presentationBackground(C.panel)
         }
+        .overlay { if store.showsPlan { PlanView().transition(.opacity) } }
         .overlay(alignment: .bottom) {
             if let t = store.toast {
                 Text(t).font(.subheadline.weight(.semibold)).padding(.horizontal, 18).padding(.vertical, 11)
@@ -56,6 +57,7 @@ struct RootView: View {
         }
         .overlay { if store.saverOn { SaverView() } }
         .animation(.easeInOut(duration: 0.25), value: store.toast)
+        .animation(.easeInOut(duration: 0.2), value: store.showsPlan)
         .animation(.easeInOut(duration: 0.4), value: store.saverOn)
         .statusBarHidden(store.saverOn)
         .persistentSystemOverlays(store.saverOn ? .hidden : .automatic)

@@ -130,4 +130,33 @@ final class LogicTests: XCTestCase {
             }
         }
     }
+
+    func testFloorPlan() throws {
+        let j = try json(#"{"size":[1000,600],"rooms":[{"name":"Living room","room":"Living room","points":[[0,0],[500,0],[500,600],[0,600]]},{"name":"Bedroom","room":"Bedroom","label":[800,100],"points":[[500,0],[1000,0],[1000,300],[500,300]]},{"name":"Balcony","outside":true,"points":[[500,300],[1000,300],[1000,600]]}],"windows":[[0,0,0,100]],"doors":[],"fixtures":[[10,10,50,20]],"items":{"light.a":[250,300],"light.b":null}}"#)
+        var plan = try XCTUnwrap(FloorPlan(j))
+        XCTAssertEqual(FloorPlan(plan.json), plan) // nothing is lost on the way back
+        XCTAssertEqual(plan.json["items"].dict["light.b"], .null)
+        XCTAssertNil(FloorPlan(.null))
+
+        func tile(_ e: String, _ room: String) -> Tile { Tile(j: ["entity": .string(e), "name": .string(e), "room": .string(room), "state": "on"]) }
+        let tiles = [tile("light.a", "Living room"), tile("light.b", "Bedroom"), tile("light.c", "Bedroom"), tile("light.d", "Attic")]
+        let (at, rest) = plan.places(tiles, turned: false, scale: 1)
+        XCTAssertEqual(at["light.a"], CGPoint(x: 250, y: 300))
+        XCTAssertEqual(at["light.c"], CGPoint(x: 800, y: 175)) // under the room's name
+        XCTAssertEqual(rest.map(\.entity), ["light.b", "light.d"]) // taken off by hand, and no such room
+
+        for area in [CGSize(width: 390, height: 700), CGSize(width: 1300, height: 900)] {
+            let f = PlanFrame(plan: plan.size, area: area), p = f.plan(from: f.point(CGPoint(x: 120, y: 480)))
+            XCTAssertEqual(p.x, 120, accuracy: 0.01)
+            XCTAssertEqual(p.y, 480, accuracy: 0.01)
+            XCTAssertLessThanOrEqual(f.size.width, area.width)
+            XCTAssertLessThanOrEqual(f.size.height, area.height)
+        }
+
+        plan.assign(0, to: "Bedroom") // the two swap, and the lamp in the middle goes along
+        XCTAssertEqual(plan.rooms.map(\.room), ["Bedroom", "Living room", nil])
+        XCTAssertEqual(plan.items["light.a"], CGPoint(x: 750, y: 150))
+        plan.move("light.a", to: nil)
+        XCTAssertEqual(plan.removed, ["light.a", "light.b"])
+    }
 }
