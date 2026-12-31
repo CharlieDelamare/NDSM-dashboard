@@ -153,7 +153,7 @@ struct RoomGrid: Equatable {
     }
 
     init(count: Int, columns base: Int, height: CGFloat) {
-        func rows(_ inLine: Bool) -> Int { max(1, Int((height + 7) / ((inLine ? 40 : 60) + 7))) }
+        func rows(_ inLine: Bool) -> Int { max(1, Int((height + 7) / ((inLine ? 38 : 60) + 7))) }
         for (extra, inLine) in [(0, false), (0, true), (1, false), (1, true)] where count <= (base + extra) * rows(inLine) {
             columns = base + extra; self.inLine = inLine; shown = count; hidden = 0
             return

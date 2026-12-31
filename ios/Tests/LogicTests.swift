@@ -125,7 +125,7 @@ final class LogicTests: XCTestCase {
                     let rows = CGFloat((cells + g.columns - 1) / g.columns)
                     XCTAssertEqual(g.shown + g.hidden, n)
                     XCTAssertNotEqual(g.hidden, 1) // "+1 more" would take the place of that one
-                    XCTAssertLessThanOrEqual(rows * (g.inLine ? 40 : 60) + (rows - 1) * 7, height)
+                    XCTAssertLessThanOrEqual(rows * (g.inLine ? 38 : 60) + (rows - 1) * 7, height)
                 }
             }
         }
