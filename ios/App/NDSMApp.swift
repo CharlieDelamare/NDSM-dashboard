@@ -40,6 +40,7 @@ struct RootView: View {
             .onAppear { store.isWide = geo.size.width >= 700 }
             .onChange(of: geo.size.width) { _, w in store.isWide = w >= 700 }
         }
+        .accessibilityHidden(store.showsPlan) // VoiceOver stays on the floor plan
         .foregroundStyle(C.text)
         .sheet(item: $store.sheet) { sheet in
             SheetView(sheet: sheet)

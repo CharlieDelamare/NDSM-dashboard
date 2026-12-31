@@ -78,7 +78,7 @@ struct FloorPlan: Equatable {
 
     /// Each device's saved place, else a spot in rows under its room's name. The rest are left over.
     func places(_ devices: [Tile], turned: Bool, scale: CGFloat) -> (at: [String: CGPoint], rest: [Tile]) {
-        let step = max(75, 42 / scale) // far enough apart to tap, also on a phone
+        let step = max(75, (scale < 0.5 ? 42 : 66) / scale) // far enough apart to tap, and for the names on a bigger plan
         var at: [String: CGPoint] = [:], rest: [Tile] = [], waiting: [Int: [Tile]] = [:]
         for d in devices {
             if let p = items[d.entity] { at[d.entity] = p }

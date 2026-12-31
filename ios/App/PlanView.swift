@@ -250,7 +250,7 @@ struct PlanDot: View {
             .overlay(alignment: .bottom) {
                 if !isSmall {
                     Text(tile.name).font(.system(size: 11, weight: .semibold)).foregroundStyle(C.text).shadow(color: C.bg, radius: 2).shadow(color: C.bg, radius: 2)
-                        .fixedSize().alignmentGuide(.bottom) { $0[.top] - 2 }
+                        .fixedSize().frame(height: 0, alignment: .top).offset(y: 2)
                 }
             }
             .opacity(tile.isAvailable ? 1 : 0.4)
