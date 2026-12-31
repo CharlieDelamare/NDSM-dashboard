@@ -185,11 +185,12 @@ struct WidgetGrid<Item: Identifiable, Cell: View>: View {
 struct WidgetNotice: View {
     var title: String
     var message: String
+    var symbol = "wifi.slash"
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.system(size: 15, weight: .bold)).foregroundStyle(C.emerald).lineLimit(1).minimumScaleFactor(0.7)
             Spacer(minLength: 0)
-            Image(systemName: "wifi.slash").font(.title2).foregroundStyle(C.muted)
+            Image(systemName: symbol).font(.title2).foregroundStyle(C.muted)
             Text(message).font(.system(size: 13, weight: .semibold)).foregroundStyle(C.text).minimumScaleFactor(0.7)
             Spacer(minLength: 0)
         }

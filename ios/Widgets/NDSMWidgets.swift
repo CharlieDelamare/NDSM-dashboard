@@ -6,6 +6,7 @@ import WidgetKit
 struct NDSMWidgets: WidgetBundle {
     var body: some Widget {
         RoomWidget()
+        LightWidget()
         NowWidget()
         if #available(iOS 18.0, *) { RoomLightsControl() }
     }
@@ -47,6 +48,45 @@ struct RoomWidget: Widget {
         .configurationDisplayName("Room")
         .description("One room's lights, blinds and scenes.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge, .accessoryCircular, .accessoryRectangular, .accessoryInline])
+    }
+}
+
+// MARK: one light's scenes
+
+struct PickLightIntent: WidgetConfigurationIntent {
+    static let title: LocalizedStringResource = "Light"
+    static let description = IntentDescription("Choose which light the widget shows.")
+    @Parameter(title: "Light") var light: LightEntity?
+}
+
+struct LightWidget: Widget {
+    struct Entry: TimelineEntry { var date: Date, name: String, tile: Tile?, message: String? }
+
+    struct Provider: AppIntentTimelineProvider {
+        func placeholder(in context: Context) -> Entry { Entry(date: .now, name: "Light", tile: nil, message: "Connecting") }
+        func snapshot(for i: PickLightIntent, in context: Context) async -> Entry { await entry(i).0 }
+        func timeline(for i: PickLightIntent, in context: Context) async -> Timeline<Entry> {
+            let (e, loaded) = await entry(i)
+            return Timeline(entries: [e], policy: .after(.now.addingTimeInterval(loaded ? 900 : 300)))
+        }
+        private func entry(_ i: PickLightIntent) async -> (Entry, Bool) {
+            do {
+                let h = HomeFeed.applyExpected(to: try await HomeFeed.load())
+                let t = i.light.map { l in h.tiles.first { $0.entity == l.id } } ?? h.lightsWithLooks.first
+                return (Entry(date: .now, name: t?.name ?? i.light?.name ?? "Light", tile: t, message: nil), true)
+            } catch {
+                return (Entry(date: .now, name: i.light?.name ?? "Light", tile: nil, message: note(error)), false)
+            }
+        }
+    }
+
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: "light", intent: PickLightIntent.self, provider: Provider()) { e in
+            Sized { LightWidgetView(name: e.name, tile: e.tile, message: e.message, family: $0) }.widgetURL(URL(string: "ndsm://home"))
+        }
+        .configurationDisplayName("Light scenes")
+        .description("One light's Hue scenes and effects.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
 

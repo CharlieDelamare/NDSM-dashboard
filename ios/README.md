@@ -3,7 +3,7 @@
 A native SwiftUI app for the dashboard, with widgets. It talks to the same add-on on the Pi as the web page (`/api/…`), so scenes, tiles and rooms still come from `config.json`. Changing those needs no new build. The web dashboard keeps working next to it.
 
 - **iPhone:** Now, Music and Home tabs. **iPad:** everything on one screen, with the screensaver, which can also dim the display.
-- **Widgets:** *Room* (pick a room: lights, blinds, scenes, all off) and *Ferries and weather*. Both come in Home Screen and Lock Screen sizes.
+- **Widgets:** *Room* (pick a room: lights, blinds, scenes, all off), *Ferries and weather*, both in Home Screen and Lock Screen sizes, and *Light scenes* (pick a light: its scenes from the Hue app and its built-in effects). For Hue scenes, give the light a zone of its own in the Hue app with the same name as its tile and save scenes there.
 - **Control Center, Lock Screen corners, Action button** (iOS 18+): *Room lights*.
 - **Siri and Shortcuts:** "Next ferry in NDSM", "Turn off Bedroom in NDSM".
 

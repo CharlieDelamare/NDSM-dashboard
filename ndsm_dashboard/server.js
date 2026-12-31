@@ -361,10 +361,24 @@ async function haAreas() {
   }).catch(() => ({}));
 }
 
+// Scenes made in the Hue app for one light: a Hue scene always covers a room or zone, so the light needs
+// a zone of its own, named after it ("hueZone" on the tile if the names differ). Home Assistant's Hue
+// integration lists them as scene.* with the zone in group_name; new ones appear by themselves.
+const sameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+function lightScenes(t, all) {
+  if (!t.entity.startsWith('light.')) return [];
+  if (!HA_LIVE) return t.icon === 'sparkles' ? ['Tokyo', 'Arctic aurora', 'Spring blossom', 'Tropical twilight'].map((name, i) => ({ id: `scene.demo_${i}`, name })) : [];
+  const names = t.hueZone ? [t.hueZone] : [t.name, all.find((s) => s.entity_id === t.entity)?.attributes?.friendly_name].filter(Boolean);
+  return all.filter((s) => s.entity_id.startsWith('scene.') && s.state !== 'unavailable' && s.attributes?.group_type === 'zone'
+      && names.some((n) => sameName(n, s.attributes.group_name)))
+    .map((s) => ({ id: s.entity_id, name: s.attributes.name || s.attributes.friendly_name || s.entity_id }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
 async function homeState() {
-  let states, indoor;
+  let states, indoor, all = [];
   if (HA_LIVE) {
-    const all = await haFetch('/api/states');
+    all = await haFetch('/api/states');
     states = Object.fromEntries(all.filter((s) => readable.has(s.entity_id)).map((s) => [s.entity_id, s]));
     indoor = indoorTemp(Object.fromEntries(all.map((s) => [s.entity_id, s])));
   } else {
@@ -428,6 +442,7 @@ async function homeState() {
       ...t,
       room: t.room || areas[t.entity] || 'Other',
       ...combined(t, states),
+      ...(t.entity.startsWith('light.') ? { scenes: lightScenes(t, all) } : {}),
       // a group of blinds: each one's name and position, for the press-and-hold panel
       ...(t.entity.startsWith('cover.') && members(t).length > 1 ? { parts: members(t).map((e) => ({
         entity: e, name: states[e]?.attributes?.friendly_name || e, state: states[e]?.state ?? 'unavailable',
@@ -935,6 +950,12 @@ async function homeAction(entity, action, value, single = false) {
   if (action === 'room_lights') return roomLights(String(value?.room || ''), Boolean(value?.on));
   if (!allowed.has(entity)) throw new Error('Entity not in config: ' + entity);
   if (action === 'position') return coverPosition(entity, value);
+  if (action === 'light_scene') {
+    const all = HA_LIVE ? await haFetch('/api/states') : [];
+    if (!tiles.some((t) => t.entity === entity && lightScenes(t, all).some((s) => s.id === value))) throw new Error('No such scene for ' + entity);
+    if (HA_LIVE) return void await haFetch('/api/services/scene/turn_on', { method: 'POST', body: JSON.stringify({ entity_id: value }) });
+    Object.assign(demoState[entity], { state: 'on' }); demoState[entity].attributes.effect = null; return;
+  }
   // a group tile acts on all its entities
   const group = !single && tiles.find((t) => t.entity === entity && members(t).length > 1);
   if (group) {

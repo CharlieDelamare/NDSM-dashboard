@@ -10,6 +10,10 @@ struct WidgetGallery: View {
         ScrollView {
             VStack(spacing: 14) {
                 if UserDefaults.standard.string(forKey: "screen") == "gallery-full" { full(7, 364, 382); full(7, 338, 354); full(9, 364, 382); full(16, 364, 382) }
+                if UserDefaults.standard.string(forKey: "screen") == "gallery-light" {
+                    HStack(spacing: 14) { light(.systemSmall, 170, 170, scenes: 4); light(.systemSmall, 170, 170, scenes: 0) }
+                    light(.systemMedium, 364, 170, scenes: 4); light(.systemLarge, 364, 382, scenes: 8)
+                }
                 HStack(spacing: 14) { room(.systemSmall, 170, 170); now(.systemSmall, 170, 170) }
                 room(.systemMedium, 364, 170)
                 now(.systemMedium, 364, 170)
@@ -30,6 +34,13 @@ struct WidgetGallery: View {
                             "state": .string(blind ? "open" : "on"), "attributes": ["brightness": 255]])
         }
         return card(RoomWidgetView(room: "Living room", home: home, family: .systemLarge), w, h)
+    }
+    private func light(_ f: WidgetFamily, _ w: CGFloat, _ h: CGFloat, scenes: Int) -> some View {
+        let names = ["Tokyo", "Arctic aurora", "Spring blossom", "Tropical twilight", "Soho", "Galaxy", "Lily", "Savanna sunset"]
+        let t = Tile(j: ["entity": "light.fairy", "name": "Fairy Lights", "state": "on",
+                         "scenes": .array(names.prefix(scenes).enumerated().map { i, n in ["id": .string("scene.\(i)"), "name": .string(n)] }),
+                         "attributes": ["brightness": 255, "effect": "prism", "effect_list": ["off", "candle", "fire", "prism", "sparkle", "opal", "glisten", "underwater", "cosmos"]]])
+        return card(LightWidgetView(name: "Fairy Lights", tile: t, family: f), w, h)
     }
     private func room(_ f: WidgetFamily, _ w: CGFloat, _ h: CGFloat) -> some View {
         card(RoomWidgetView(room: store.home?.rooms.first ?? "Home", home: store.home, family: f), w, h)

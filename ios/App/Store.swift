@@ -411,7 +411,7 @@ final class Store {
             switch name {
             case "music": tab = .music
             case "now": tab = .now
-            case "gallery", "gallery-full": showsGallery = true
+            case "gallery", "gallery-full", "gallery-light": showsGallery = true
             case "light": sheet = tile(.toggle)
             case "blinds": sheet = tile(.cover)
             case "scenes": sheet = home?.scenes.keys.first.map { .scenes($0) }

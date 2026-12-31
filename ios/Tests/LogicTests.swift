@@ -27,6 +27,17 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(t.effects, ["fire"])
     }
 
+    func testLooks() throws {
+        var t = Tile(j: try json(#"{"entity":"light.f","name":"F","state":"on","scenes":[{"id":"scene.tokyo","name":"Tokyo"}],"attributes":{"effect":"prism","effect_list":["off","prism","sunrise","sparkle"]}}"#))
+        XCTAssertEqual(t.looks.map(\.name), ["Tokyo", "Prism", "Sparkle"])
+        XCTAssertEqual(t.looks.filter(\.isActive).map(\.id), ["prism"])
+        t.j["pendingLook"] = "scene.tokyo" // just tapped: shown before the light reports back
+        XCTAssertEqual(t.looks.filter(\.isActive).map(\.id), ["scene.tokyo"])
+        t.state = "off"
+        XCTAssertTrue(t.looks.allSatisfy { !$0.isActive })
+        XCTAssertEqual(Tile(j: ["entity": "switch.a", "state": "on"]).looks, [])
+    }
+
     func testGroupedBlinds() throws {
         let t = Tile(j: try json(#"{"entity":"cover.l","name":"Blinds","state":"open","attributes":{},"count":{"of":2,"live":2,"on":1},"parts":[{"entity":"cover.l","name":"Living room blinds left","state":"open","position":40},{"entity":"cover.r","name":"Living room blinds right","state":"closed","position":null}]}"#))
         XCTAssertEqual(t.blinds.map(\.name), ["Left", "Right"])
