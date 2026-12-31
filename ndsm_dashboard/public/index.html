@@ -102,10 +102,11 @@
     <div class="share-hint">Tap anywhere to close</div>
   </div>
 
-  <!-- shared calendar: a month, and what's coming up from the day you tap -->
+  <!-- shared calendar: a month and what's coming up from the day you tap, a week, or everything ahead -->
   <div id="calendar" hidden>
     <div class="cal-head">
       <div class="cal-title"><span id="cal-month"></span><span class="cal-name" id="cal-name"></span></div>
+      <div class="cal-modes" id="cal-modes" role="group" aria-label="View"><button data-cal-mode="month">Month</button><button data-cal-mode="week">Week</button><button data-cal-mode="agenda">Agenda</button></div>
       <div class="cal-nav">
         <button class="cal-today" id="cal-today">Today</button>
         <button class="cal-step" id="cal-prev" aria-label="Previous month"></button>
@@ -115,6 +116,7 @@
     </div>
     <div class="cal-body" id="cal-body">
       <div class="cal-month"><div class="cal-dows" id="cal-dows"></div><div class="cal-grid" id="cal-grid"></div></div>
+      <div class="cal-week" id="cal-week"></div>
       <div class="cal-list" id="cal-list"></div>
     </div>
     <div class="cal-msg" id="cal-msg" hidden></div>

@@ -21,6 +21,7 @@ struct SheetView: View {
         case .browse: BrowseView().presentationDetents([.large])
         case .inputs(let e):
             if let p = store.home?.players.first(where: { $0.entity == e }) { InputsView(player: p).presentationDetents([.medium]) }
+        case .visualizer: VisualizerView().presentationDetents(halfFirst).fittedOnPad()
         case .settings: SettingsView(isSetup: false).presentationDetents([.large])
         }
     }
@@ -88,6 +89,7 @@ private let whites: [Color] = [Color(hex: 0xFF9A3C), Color(hex: 0xFFD9A8), Color
 private struct LightView: View {
     var tile: Tile
     @Environment(Store.self) private var store
+    @State private var picked: String? // the Hue scene you tapped: Home Assistant doesn't say which one is on
     private static let swatches: [(name: String, h: Double, s: Double)] = [
         ("Red", 0, 90), ("Orange", 25, 95), ("Yellow", 50, 90), ("Green", 120, 80), ("Teal", 175, 80), ("Blue", 230, 85), ("Purple", 275, 75), ("Pink", 320, 65)]
 
@@ -118,18 +120,27 @@ private struct LightView: View {
                     }
                 }
             }
+            let looks = tile.looks.filter(\.isScene), taken = Set(looks.map { $0.name.lowercased() })
+            if !looks.isEmpty {
+                SectionTitle("Scenes")
+                Flow {
+                    ForEach(looks) { l in
+                        Chip(l.name, isOn: picked.map { $0 == l.id } ?? l.isActive) { picked = l.id; store.act(tile.entity, "light_scene", .string(l.id)) }
+                    }
+                }
+            }
             if !tile.effects.isEmpty {
                 SectionTitle("Effects")
                 let current = tile.attributes["effect"].string ?? "off"
                 Flow {
-                    ForEach(["off"] + tile.effects, id: \.self) { fx in
+                    ForEach(["off"] + tile.effects.filter { !taken.contains($0.lowercased()) }, id: \.self) { fx in
                         Chip(fx == "off" ? "None" : Fmt.sentence(fx), isOn: fx == current || (fx == "off" && current == "None")) { set(["effect": .string(fx)]) }
                     }
                 }
             }
         }
     }
-    private func set(_ v: JSON) { store.setLight(tile.entity, v) }
+    private func set(_ v: JSON) { picked = nil; store.setLight(tile.entity, v) }
 }
 
 private struct ScenesView: View {

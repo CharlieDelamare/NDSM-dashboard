@@ -9,15 +9,24 @@ struct MusicView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Music").font(.serif(24)).frame(minHeight: 40)
-                Button { store.sheet = .browse } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "magnifyingglass").foregroundStyle(C.emerald)
-                        Text("Search music").foregroundStyle(C.muted)
-                        Spacer()
+                HStack(spacing: 10) {
+                    Button { store.sheet = .browse } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "magnifyingglass").foregroundStyle(C.emerald)
+                            Text("Search music").foregroundStyle(C.muted)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 16).frame(height: 50).background(C.tile, in: RoundedRectangle(cornerRadius: 16))
                     }
-                    .padding(.horizontal, 16).frame(height: 50).background(C.tile, in: RoundedRectangle(cornerRadius: 16))
+                    .buttonStyle(.plain)
+                    if !store.config["visualizer"].isNull {
+                        Button { store.sheet = .visualizer } label: {
+                            Image(systemName: "sparkles").font(.system(size: 19)).foregroundStyle(C.emerald)
+                                .frame(width: 50, height: 50).background(C.tile, in: RoundedRectangle(cornerRadius: 16))
+                        }
+                        .buttonStyle(.plain).accessibilityLabel("Music visualizer")
+                    }
                 }
-                .buttonStyle(.plain)
                 starts
                 if let p = store.pendingPlay {
                     NowPlaying(members: p.players.compactMap { e in players.first { $0.entity == e } }, starting: p.item)

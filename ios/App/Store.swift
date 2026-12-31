@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum Sheet: Identifiable, Equatable {
-    case tile(String), scenes(String), ferry(line: String, destination: String), week, alerts, guide, share, calendar, browse, inputs(String), settings
+    case tile(String), scenes(String), ferry(line: String, destination: String), week, alerts, guide, share, calendar, browse, inputs(String), visualizer, settings
     var id: String { "\(self)" }
 }
 
@@ -24,6 +24,7 @@ final class Store {
     var showsGallery = false
     var showsPlan = false
     var isArranging = false
+    var isWatching = false // the visualizer fills this screen
     private(set) var plan: FloorPlan?
     var towardsHome = UserDefaults.standard.bool(forKey: "towardsHome") {
         didSet { UserDefaults.standard.set(towardsHome, forKey: "towardsHome"); Task { await loadFerries() } }
@@ -39,7 +40,7 @@ final class Store {
     func start() {
         guard loops.isEmpty, !needsSetup else { return }
         lastTouch = Date()
-        UIApplication.shared.isIdleTimerDisabled = UIDevice.current.userInterfaceIdiom == .pad && keepsAwake
+        UIApplication.shared.isIdleTimerDisabled = isWatching || (UIDevice.current.userInterfaceIdiom == .pad && keepsAwake)
         loops = [
             every(300) { await self.loadConfig() },
             every(10) { await self.loadHome() },
@@ -412,7 +413,7 @@ final class Store {
     private var lastTouch = Date()
     func touched() { lastTouch = Date() }
     private func checkIdle() {
-        guard !saverOn, !isArranging, isWide, UIDevice.current.userInterfaceIdiom == .pad, !showsGallery,
+        guard !saverOn, !isArranging, !isWatching, isWide, UIDevice.current.userInterfaceIdiom == .pad, !showsGallery,
               UserDefaults.standard.object(forKey: "screensaver") as? Bool ?? true else { return }
         var limit = config["screensaver"]["idleSeconds"].number ?? 30
         guard limit > 0 else { return }
@@ -439,6 +440,7 @@ final class Store {
             case "scenes": sheet = home?.scenes.keys.first.map { .scenes($0) }
             case "browse": sheet = .browse
             case "week": sheet = .week
+            case "visualizer", "visualizer-full": tab = .music; sheet = .visualizer
             case "ferry": sheet = ferries?.lines().first.map { .ferry(line: $0.line, destination: $0.destination) }
             case "guide": sheet = .guide
             case "calendar", "calendar-week", "calendar-agenda":
