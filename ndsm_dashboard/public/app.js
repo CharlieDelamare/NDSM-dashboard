@@ -574,6 +574,7 @@
   const expect = {}; // entity -> { state, until }
   let lastHome = null;
   const reached = (want, st) => st === want || (want === 'open' && st === 'opening') || (want === 'closed' && st === 'closing');
+  const expectOne = {}; // the same for one lamp or blind of a group tile
   function expectState(t, state) { expect[t.entity] = { state, until: Date.now() + 6000 }; }
   // brightness and white or colour asked for, as Home Assistant reports them, so the tile shows them now
   function lightAttrs(v) {
@@ -598,6 +599,11 @@
       if (!x) continue;
       if ((reached(x.state, t.state) && attrsReached(x.attrs, t.attributes)) || Date.now() > x.until) delete expect[t.entity];
       else { t.state = x.state; if (x.attrs) t.attributes = { ...t.attributes, ...x.attrs }; }
+    }
+    for (const x of h.tiles.flatMap((t) => [...(t.lamps || []), ...(t.parts || [])])) {
+      const w = expectOne[x.entity];
+      if (!w) continue;
+      if (reached(w.state, x.state) || Date.now() > w.until) delete expectOne[x.entity]; else x.state = w.state;
     }
     // a scene just picked shows as the one on until the lights report it (or 6 s pass)
     if (sceneExpect && h.scenes && h.scenes[sceneExpect.room]) {
@@ -688,6 +694,7 @@
     if (h.musicError) setError('Music', h.musicError);
     if (sheetEntity) updateSheetHead();
     refreshScenes();
+    renderPlan();
   }
 
   // room name, with one button for all its lights: "All off" while any is on, else "All on".
@@ -705,8 +712,10 @@
     // show the result now
     const list = lastHome ? lastHome.tiles : [];
     const t = list.find((x) => x.entity === entity);
-    if (t && action === 'toggle') expectState(t, t.state === 'on' ? 'off' : 'on');
-    if (t && (action === 'open' || action === 'close')) expectState(t, action === 'open' ? 'open' : 'closed');
+    const one = value?.single && list.flatMap((x) => [...(x.lamps || []), ...(x.parts || [])]).find((x) => x.entity === entity);
+    if (one) expectOne[entity] = { state: action === 'toggle' ? (one.state === 'on' ? 'off' : 'on') : action === 'open' ? 'open' : 'closed', until: Date.now() + 6000 };
+    else if (t && action === 'toggle') expectState(t, t.state === 'on' ? 'off' : 'on');
+    if (!one && t && (action === 'open' || action === 'close')) expectState(t, action === 'open' ? 'open' : 'closed');
     if (action === 'scene') {
       const sc = ((lastHome?.scenes || {})[value.room] || [])[value.i];
       if (sc) {
@@ -726,7 +735,7 @@
       if (Object.keys(v).length) expect[x.entity] = { state: 'on', attrs: lightAttrs(v), until: Date.now() + 6000 };
     }
     if (action === 'room_lights') for (const x of list) if (x.room === value.room && x.entity.startsWith('light.') && x.state !== 'unavailable') expectState(x, value.on ? 'on' : 'off');
-    const quick = (Object.keys(expect).length || sceneExpect) && ['toggle', 'open', 'close', 'room_lights', 'scene', 'lights_adjust'].includes(action);
+    const quick = (Object.keys(expect).length || one || sceneExpect) && ['toggle', 'open', 'close', 'room_lights', 'scene', 'lights_adjust'].includes(action);
     if (quick && lastHome) renderHome(lastHome);
     if (quick && action !== 'lights_adjust') [900, 2000, 4000].forEach((ms) => setTimeout(loadHome, ms)); // the colour wheel sends often: it asks for its own
     homeBusy = true;
@@ -1509,7 +1518,7 @@
   let saverMode = null; // null | 'on'
   function showSaver() {
     // waking up should land on the main screen, not on whatever window was left open
-    closeShare(); closeInfo(); closeSheet(); closeBrowse(); closeCalendar();
+    closeShare(); closeInfo(); closeSheet(); closeBrowse(); closeCalendar(); closePlan();
     if (washPick) { washPick = null; loadHome(); }
     saverMode = 'on';
     $('saver').hidden = false;
@@ -1521,7 +1530,7 @@
     // screensaver.idleSeconds, default 30. The old idleMinutes (10 in earlier example configs) is ignored.
     const sc = cfg.screensaver || {};
     let limit = sc.idleSeconds != null ? Number(sc.idleSeconds) : 30;
-    if (limit > 0 && !$('calendar').hidden) limit = Math.max(limit, 120); // time to read the calendar
+    if (limit > 0 && !($('calendar').hidden && $('plan').hidden)) limit = Math.max(limit, 120); // time to read the calendar or arrange the plan
     if (limit > 0 && Date.now() - lastTouch >= limit * 1e3) showSaver();
   }
   function renderSaver() {
@@ -1923,6 +1932,222 @@
   // back from the background (phone unlocked, app reopened): fresh data straight away, not on the next timer
   document.addEventListener('visibilitychange', () => { if (!document.hidden && isPhone()) loadAll(); });
 
+  // ------------------------------------------------------------ floor plan
+  // The home from above. Rooms are shapes in centimetres (floorplan.json), devices are the dashboard's own
+  // tiles, one dot per lamp or blind, and a lit lamp glows in its own colour inside its room. A device with no
+  // saved place shows in the middle of its room, so a new tile turns up by itself. On an upright screen the
+  // plan is turned a quarter so it fills it.
+  let plan = null, planEdit = null, planDrag = null, planHold = null, planHeld = false;
+  async function setupPlan() {
+    try { plan = (await api('/api/floorplan')).plan; } catch { /* no plan: no button */ }
+    $('plan-btn').hidden = !plan;
+  }
+  const planNow = () => planEdit || plan;
+  // every lamp and blind on its own, with the tile it belongs to
+  const planDevices = () => (lastHome?.tiles || []).flatMap((t) => {
+    if (['scene', 'script', 'climate', 'sensor'].includes(tileKind(t))) return [];
+    const group = t.lamps || t.parts;
+    // "Living Room Blind 1" in the living room is "Blind 1"; "Hallway 2" stays as it is
+    const short = (n) => (n.toLowerCase().startsWith(t.room.toLowerCase() + ' ') && /[a-z]/i.test(n.slice(t.room.length)) ? n.slice(t.room.length + 1) : n);
+    return group ? group.map((x) => ({ ...x, name: short(x.name), tile: t, single: true, attributes: x.attributes || {} })) : [{ entity: t.entity, name: t.name, state: t.state, attributes: t.attributes, tile: t }];
+  });
+  function inShape([x, y], pts) {
+    let inside = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const [xi, yi] = pts[i], [xj, yj] = pts[j];
+      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  }
+  const planBox = (r) => { const x = r.points.map((p) => p[0]), y = r.points.map((p) => p[1]); return [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)]; };
+  const planCentre = (r) => { if (r.label) return r.label; const [a, b, c, d] = planBox(r); return [(a + c) / 2, (b + d) / 2]; };
+  // where each device goes: its saved place, else a row under its room's name; the rest are left over
+  function planPlaces(P, devices, turned, scale) {
+    const step = Math.max(75, 42 / scale); // cm: far enough apart to tap, also on a phone
+    const at = {}, rest = [], waiting = {};
+    for (const d of devices) {
+      const v = P.items[d.entity];
+      if (v) { at[d.entity] = v; continue; }
+      const i = v === null ? -1 : P.rooms.findIndex((r) => r.room && r.room === d.tile.room);
+      if (i < 0) rest.push(d); else (waiting[i] = waiting[i] || []).push(d);
+    }
+    for (const [i, list] of Object.entries(waiting)) {
+      const [cx, cy] = planCentre(P.rooms[i]);
+      list.forEach((d, n) => {
+        const right = ((n % 3) - (Math.min(3, list.length - 3 * Math.floor(n / 3)) - 1) / 2) * step, down = (1 + Math.floor(n / 3)) * step;
+        const x = cx + (turned ? down : right), y = cy + (turned ? -right : down);
+        at[d.entity] = [Math.min(P.size[0], Math.max(0, x)), Math.min(P.size[1], Math.max(0, y))];
+      });
+    }
+    return { at, rest };
+  }
+  // the colour a lamp gives: its own, or its white from candle to daylight
+  function glowCss(a) {
+    if (a.color_mode && a.color_mode !== 'color_temp' && a.hs_color) return `hsl(${a.hs_color[0]}, 100%, ${100 - a.hs_color[1] / 2}%)`;
+    const w = a.color_mode === 'color_temp' && a.color_temp_kelvin ? Math.min(1, Math.max(0, (a.color_temp_kelvin - 2000) / 4500)) : 0.15;
+    return `rgb(255, ${Math.round(172 + 72 * w)}, ${Math.round(92 + 146 * w)})`;
+  }
+  const planLit = (d) => (d.entity.startsWith('light.') || d.entity.startsWith('switch.') ? d.state === 'on' : d.entity.startsWith('cover.') ? ['open', 'opening'].includes(d.state)
+    : d.tile.kind === 'appliance' ? !(d.tile.idleStates || ['power_off', 'off']).concat('unavailable', 'unknown').includes(d.state) : !['off', 'standby', 'unavailable', 'unknown'].includes(d.state));
+  const planTurned = () => $('plan-area').clientHeight > $('plan-area').clientWidth;
+  function renderPlan() {
+    if ($('plan').hidden || planDrag) return;
+    const P = planNow(), turned = planTurned(), [W, H] = P.size;
+    const to = ([x, y]) => (turned ? [H - y, x] : [x, y]);
+    const w = turned ? H : W, h = turned ? W : H, area = $('plan-area');
+    const scale = Math.min((area.clientWidth - 12) / w, (area.clientHeight - 12) / h); // px per cm
+    if (!(scale > 0)) return;
+    const map = $('plan-map');
+    map.style.width = w * scale + 'px'; map.style.height = h * scale + 'px';
+    map.classList.toggle('small', scale < 0.5);
+    const devices = planDevices(), { at, rest } = planPlaces(P, devices, turned, scale);
+    const pts = (r) => r.points.map((p) => to(p).join()).join(' ');
+    const line = (l, cls) => { const [a, b] = to(l), [c, d] = to(l.slice(2)); return `<line class="${cls}" x1="${a}" y1="${b}" x2="${c}" y2="${d}"/>`; };
+    const lamps = devices.filter((d) => at[d.entity] && d.entity.startsWith('light.') && d.state === 'on');
+    const roomOf = (d) => P.rooms.findIndex((r) => inShape(at[d.entity], r.points));
+    const glows = lamps.map((d, i) => {
+      const [x, y] = to(at[d.entity]), n = roomOf(d), b = d.attributes.brightness;
+      return { def: `<radialGradient id="pg${i}" gradientUnits="userSpaceOnUse" cx="${x}" cy="${y}" r="330"><stop offset="0" stop-color="${glowCss(d.attributes)}" stop-opacity="${(0.3 + 0.5 * ((b ?? 255) / 255)).toFixed(2)}"/><stop offset="1" stop-color="${glowCss(d.attributes)}" stop-opacity="0.04"/></radialGradient>`,
+        shape: n < 0 ? '' : `<polygon class="pl-glow" points="${pts(P.rooms[n])}" fill="url(#pg${i})"/>` };
+    });
+    const lights = (r) => devices.filter((d) => r.room && d.tile.room === r.room && d.entity.startsWith('light.') && d.state !== 'unavailable');
+    const pos = (p) => { const [x, y] = to(p); return `left:${(x / w) * 100}%;top:${(y / h) * 100}%`; };
+    map.innerHTML = `<svg viewBox="0 0 ${w} ${h}"><defs>${glows.map((g) => g.def).join('')}</defs>
+      ${P.rooms.map((r, i) => `<polygon class="pl-room${r.outside ? ' outside' : ''}${lights(r).length || planEdit ? ' tap' : ''}" data-pl-room="${i}" points="${pts(r)}"/>`).join('')}
+      ${P.fixtures.map(([x, y, fw, fh]) => `<polygon class="pl-fix" points="${pts({ points: [[x, y], [x + fw, y], [x + fw, y + fh], [x, y + fh]] })}"/>`).join('')}
+      ${glows.map((g) => g.shape).join('')}
+      ${P.rooms.map((r) => `<polygon class="pl-wall${r.outside ? ' outside' : ''}" points="${pts(r)}"/>`).join('')}
+      ${P.doors.map((l) => line(l, 'pl-door')).join('')}${P.windows.map((l) => line(l, 'pl-window')).join('')}</svg>
+      ${P.rooms.map((r) => { const on = lights(r).filter((d) => d.state === 'on').length; return r.name ? `<div class="pl-name" style="${pos(planCentre(r))}">${esc(r.name)}${on ? `<span>${on} on</span>` : ''}</div>` : ''; }).join('')}
+      ${devices.filter((d) => at[d.entity]).map((d) => planDot(d, pos(at[d.entity]))).join('')}`;
+    $('plan').classList.toggle('editing', Boolean(planEdit));
+    $('plan-edit').innerHTML = planEdit ? 'Save' : `${icon('pencil')}<span>Arrange</span>`;
+    $('plan-cancel').hidden = !planEdit;
+    $('plan-hint').textContent = planEdit ? 'Drag things into place. Tap a room to change which one it is.' : 'Tap a room or a light. Press and hold for more.';
+    $('plan-tray').hidden = !planEdit;
+    $('plan-tray').innerHTML = planEdit ? `<span>${rest.length ? 'Not on the plan:' : 'Drag something here to take it off the plan'}</span>${rest.map((d) => planDot(d, '')).join('')}` : '';
+  }
+  function planDot(d, style) {
+    const lit = planLit(d), light = d.entity.startsWith('light.');
+    const t = d.tile, own = light && lit ? `;--glow:${glowCss(d.attributes)}` : '';
+    const state = d.state === 'unavailable' ? 'unavailable' : light ? (lit ? 'on' : 'off') : d.state.replace(/_/g, ' ');
+    return `<button class="pl-dot${lit ? ' lit' : ''}${light ? ' light' : ''}${d.state === 'unavailable' ? ' gone' : ''}" data-pl="${esc(d.entity)}" style="${style}${own}" aria-label="${esc(`${d.name}, ${t.room}, ${state}`)}"><i>${itemIcon(t)}</i><b>${esc(d.name)}</b></button>`;
+  }
+  function openPlan() { if (!plan) return; planEdit = null; $('plan').hidden = false; renderPlan(); loadHome(); }
+  function closePlan() { $('plan').hidden = true; planEdit = null; planDrag = null; clearTimeout(planHold); }
+  $('plan-btn').addEventListener('click', openPlan);
+  addEventListener('resize', () => renderPlan());
+
+  function planTap(d) {
+    const t = d.tile, kind = tileKind(t), one = d.single ? { single: true } : null;
+    if (d.state === 'unavailable') return toast(`${d.name} is unavailable`);
+    if (kind === 'toggle' || kind === 'purifier') return act(d.entity, 'toggle', one, null);
+    if (kind === 'cover') return act(d.entity, d.state === 'open' ? 'close' : 'open', one, null);
+    if (t.printer) return openPrinter(t);
+    if (kind === 'appliance') { const left = remainingMinutes(t.remaining); return toast(`${d.name}: ${left && planLit(d) ? `${left} min left` : d.state.replace(/_/g, ' ')}`); }
+    if (kind === 'media_player' && planLit(d)) return act(d.entity, 'toggle', null, null);
+  }
+  function planRoomTap(r) {
+    if (planEdit) return planRoomPicker(r);
+    const on = (lastHome?.tiles || []).filter((t) => t.room === r.room && t.entity.startsWith('light.') && t.state !== 'unavailable');
+    if (r.room && on.length) act(null, 'room_lights', { room: r.room, on: !on.some((t) => t.state === 'on') }, null);
+  }
+  const planDevice = (el) => planDevices().find((d) => d.entity === el.dataset.pl);
+  // press and hold: a lamp's panel (or a blind's), a room's scenes and lights
+  $('plan').addEventListener('pointerdown', (ev) => {
+    const dot = ev.target.closest('[data-pl]'), room = ev.target.closest('[data-pl-room]');
+    planHeld = false; pressAt = { x: ev.clientX, y: ev.clientY };
+    clearTimeout(planHold);
+    if (planEdit) {
+      if (dot) { ev.preventDefault(); planDrag = { entity: dot.dataset.pl, id: ev.pointerId, ghost: null, dot }; }
+      return;
+    }
+    if (!dot && !room) return;
+    planHold = setTimeout(() => {
+      planHeld = true;
+      if (dot) {
+        const d = planDevice(dot), t = d && d.tile;
+        if (t && (lightCaps(t).dim || coverCanSet(t) || t.kind === 'purifier' || t.printer || (tileKind(t) === 'media_player' && planLit(d)))) openSheet(t.entity);
+        return;
+      }
+      const r = planNow().rooms[Number(room.dataset.plRoom)];
+      if (r.room && roomLightTiles(r.room).length) openScenes(r.room);
+    }, 450);
+  });
+  addEventListener('pointermove', (ev) => {
+    if (planHold && pressAt && Math.hypot(ev.clientX - pressAt.x, ev.clientY - pressAt.y) > 10) { clearTimeout(planHold); planHold = null; }
+    if (!planDrag || ev.pointerId !== planDrag.id) return;
+    if (!planDrag.ghost) {
+      if (Math.hypot(ev.clientX - pressAt.x, ev.clientY - pressAt.y) < 5) return;
+      planDrag.ghost = planDrag.dot.cloneNode(true); planDrag.ghost.classList.add('ghost');
+      planDrag.ghost.removeAttribute('style'); planDrag.dot.style.visibility = 'hidden';
+      $('plan').append(planDrag.ghost);
+    }
+    planDrag.ghost.style.left = ev.clientX + 'px'; planDrag.ghost.style.top = ev.clientY + 'px';
+  });
+  function endPlanDrag(ev, dropped) {
+    clearTimeout(planHold); planHold = null;
+    if (!planDrag || ev.pointerId !== planDrag.id) return;
+    const { entity, ghost } = planDrag;
+    planDrag = null;
+    if (!ghost) return;
+    ghost.remove(); planHeld = true; // the click that follows a drag isn't a tap
+    if (dropped && planEdit) {
+      const b = $('plan-map').getBoundingClientRect(), [W, H] = planEdit.size;
+      const u = (ev.clientX - b.left) / b.width, v = (ev.clientY - b.top) / b.height;
+      const p = planTurned() ? [v * W, (1 - u) * H] : [u * W, v * H];
+      planEdit.items[entity] = u >= 0 && u <= 1 && v >= 0 && v <= 1 ? p.map(Math.round) : null;
+    }
+    renderPlan();
+  }
+  addEventListener('pointerup', (ev) => endPlanDrag(ev, true));
+  addEventListener('pointercancel', (ev) => endPlanDrag(ev, false));
+  $('plan').addEventListener('contextmenu', (ev) => ev.preventDefault());
+  $('plan').addEventListener('click', async (ev) => {
+    if (planHeld) { planHeld = false; if (ev.target.closest('[data-pl], [data-pl-room], #plan-area')) return; }
+    if (ev.target.closest('#plan-cancel')) { planEdit = null; return renderPlan(); }
+    if (ev.target.closest('#plan-edit')) {
+      if (!planEdit) { planEdit = JSON.parse(JSON.stringify(plan)); return renderPlan(); }
+      try {
+        plan = (await api('/api/floorplan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(planEdit) })).plan;
+        planEdit = null; toast('Floor plan saved');
+      } catch (e) { toast(`Not saved: ${e.message}`); }
+      return renderPlan();
+    }
+    const dot = ev.target.closest('[data-pl]');
+    if (dot) { const d = planDevice(dot); return d && !planEdit ? planTap(d) : undefined; }
+    const room = ev.target.closest('[data-pl-room]');
+    if (room) planRoomTap(planNow().rooms[Number(room.dataset.plRoom)]);
+  });
+  // which of the dashboard's rooms a shape is; picking one that's in use swaps the two, devices and all
+  let planPick = null;
+  function planRoomPicker(r) {
+    planPick = r;
+    const rooms = [...new Set((lastHome?.tiles || []).map((t) => t.room))].filter((x) => x !== 'Other');
+    openInfo(`<div class="is-head"><div class="is-title">${esc(r.name || 'Room')}</div></div><div class="is-sub">Which room is this?</div>
+      <div class="pl-pick">${rooms.map((x) => `<button data-pl-is="${esc(x)}" class="${x === r.room ? 'on' : ''}">${esc(x)}</button>`).join('')}<button data-pl-is="" class="${r.room ? '' : 'on'}">None of these</button></div>`);
+  }
+  $('info-card').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-pl-is]');
+    if (!b || !planEdit || !planPick) return;
+    const a = planPick, want = b.dataset.plIs, other = want && planEdit.rooms.find((r) => r.room === want);
+    if (want !== (a.room || '')) {
+      if (other) {
+        const A = planBox(a), B = planBox(other), swap = {};
+        const shift = (from, F, T) => {
+          for (const [e, p] of Object.entries(planEdit.items)) if (p && !swap[e] && inShape(p, from.points)) {
+            swap[e] = [0, 1].map((k) => Math.round(T[k] + ((p[k] - F[k]) / (F[k + 2] - F[k])) * (T[k + 2] - T[k])));
+          }
+        };
+        shift(a, A, B); shift(other, B, A);
+        Object.assign(planEdit.items, swap);
+        [a.name, other.name] = [other.name, a.name];
+        [a.room, other.room] = [other.room, a.room];
+      } else if (want) { a.room = want; a.name = want; } else delete a.room;
+    }
+    planPick = null; closeInfo(); renderPlan();
+  });
+
   // ------------------------------------------------------------ close buttons
   // Every popup gets an × at the top right. The sheets' contents are redrawn often, so the × is added to
   // their heading (beside any power button) whenever they change; search and the QR codes have one in the HTML.
@@ -1947,17 +2172,19 @@
     else if (!$('music-browse').hidden) closeBrowse();
     else if (!$('share').hidden) closeShare();
     else if (!$('calendar').hidden) closeCalendar();
+    else if (!$('plan').hidden) closePlan();
   }, true);
 
   // ------------------------------------------------------------ start
   $('share-btn').innerHTML = icon('qr-code');
+  $('plan-btn').innerHTML = icon('floor-plan');
   $('cal-btn').innerHTML = icon('calendar-days');
   $('cal-prev').innerHTML = $('cal-next').innerHTML = icon('chevron-down');
   $('guide-btn').innerHTML = icon('info');
   function loadAll() { loadWeather(); loadFerries(); loadHome(); }
   (async () => {
     try { cfg = await api('/api/config'); } catch {}
-    setupShare(); setupGuide();
+    setupShare(); setupGuide(); setupPlan();
     tickClock(); loadAll();
     setInterval(tickClock, 1000);
     setInterval(checkIdle, 5e3);  // a short idle time needs a quick check
