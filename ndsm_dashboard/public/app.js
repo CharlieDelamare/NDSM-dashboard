@@ -786,7 +786,9 @@
     const minK = a.min_color_temp_kelvin || 2000, maxK = a.max_color_temp_kelvin || 6500;
     const k = a.color_temp_kelvin || 2700, hue = Math.round(a.hs_color?.[0] ?? 30);
     const swatches = SWATCHES.filter((s) => (s.k ? caps.temp : caps.colour));
-    const effects = (a.effect_list || []).filter((fx) => fx && fx !== 'off' && fx !== 'None');
+    // its scenes from the Hue app; one named after an effect takes that effect's place, as in the native app
+    const looks = t.scenes || [], same = (x) => String(x).trim().toLowerCase();
+    const effects = (a.effect_list || []).filter((fx) => fx && fx !== 'off' && fx !== 'None' && !looks.some((s) => same(s.name) === same(fx)));
     $('ls-card').innerHTML = `
       <div class="ls-head"><div><div class="ls-name">${esc(t.name)}</div><div class="ls-state" id="ls-state"></div></div>
         <button class="ls-power" id="ls-power" aria-label="On or off">${icon('power')}</button></div>
@@ -796,6 +798,8 @@
         <input type="range" class="ls-range ls-temp" id="ls-temp" min="${minK}" max="${maxK}" step="50" value="${Math.min(maxK, Math.max(minK, k))}">` : ''}
       ${caps.colour ? `<div class="ls-label">Colour</div>
         <div class="ls-wheel" id="ls-wheel"><i id="ls-dot"></i></div>` : ''}
+      ${looks.length ? `<div class="ls-label">Scenes</div><div class="ls-effects">${looks.map((s) =>
+        `<button data-look="${esc(s.id)}" class="${t.state === 'on' && a.effect && same(a.effect) === same(s.name) ? 'on' : ''}">${esc(s.name)}</button>`).join('')}</div>` : ''}
       ${effects.length ? `<div class="ls-label">Effects</div><div class="ls-effects">${['off', ...effects].map((fx) =>
         `<button data-fx="${esc(fx)}" class="${(a.effect || 'off') === fx ? 'on' : ''}">${esc(fx === 'off' ? 'None' : fx[0].toUpperCase() + fx.slice(1))}</button>`).join('')}</div>` : ''}
       ${swatches.length ? `<div class="ls-swatches">${swatches.map((s, i) =>
@@ -940,9 +944,14 @@
       const t = tileByEntity(sheetEntity);
       return sendLight(t && t.state === 'on' ? { on: false } : { on: true });
     }
+    const look = ev.target.closest('[data-look]');
+    if (look) {
+      for (const b of $('ls-card').querySelectorAll('[data-fx], [data-look]')) b.classList.toggle('on', b === look);
+      return act(sheetEntity, 'light_scene', look.dataset.look, null);
+    }
     const fx = ev.target.closest('[data-fx]');
     if (fx) {
-      for (const b of $('ls-card').querySelectorAll('[data-fx]')) b.classList.toggle('on', b === fx);
+      for (const b of $('ls-card').querySelectorAll('[data-fx], [data-look]')) b.classList.toggle('on', b === fx);
       return sendLight({ effect: fx.dataset.fx });
     }
     const sw = ev.target.closest('[data-sw]');
@@ -1752,12 +1761,17 @@
   const dayOf = (t) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date(t));
   const addDays = (day, n) => { const d = new Date(day + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   const fmtDay = (day, opts) => new Date(day + 'T12:00:00Z').toLocaleDateString('en-GB', { timeZone: 'UTC', ...opts });
-  let calMonth = null, calDay = null, calEvents = null, calTimer = null, calSeq = 0;
+  const addMonths = (month, n) => { const d = new Date(month + '-15T12:00:00Z'); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); };
+  const weekStart = (day) => addDays(day, -((new Date(day + 'T12:00:00Z').getUTCDay() + 6) % 7)); // weeks start on Monday
+  const CAL_MODES = ['month', 'week', 'agenda'];
+  let calMode = CAL_MODES.includes(localStorage.getItem('calendarMode')) ? localStorage.getItem('calendarMode') : 'month';
+  let calMonth = null, calDay = null, calTimer = null, calSeq = 0;
+  let calLoaded = {}, calPages = 3; // answers by the month asked for; pages of the agenda, two months each
   $('cal-dows').innerHTML = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => `<div>${d}</div>`).join('');
 
   function openCalendar() {
     const today = dayOf(Date.now());
-    calMonth = today.slice(0, 7); calDay = today; calEvents = null;
+    calMonth = today.slice(0, 7); calDay = today; calLoaded = {}; calPages = 3;
     $('cal-name').textContent = '';
     $('calendar').hidden = false;
     renderCalendar(); loadCalendar();
@@ -1765,22 +1779,45 @@
     calTimer = setInterval(loadCalendar, 60e3);
   }
   function closeCalendar() { $('calendar').hidden = true; clearInterval(calTimer); calSeq++; }
-  function calMessage(html) { $('cal-msg').innerHTML = html || ''; $('cal-msg').hidden = !html; $('cal-body').hidden = Boolean(html); document.querySelector('.cal-nav').hidden = Boolean(html); $('cal-month').hidden = Boolean(html); }
+  function calMessage(html) {
+    $('cal-msg').innerHTML = html || ''; $('cal-msg').hidden = !html;
+    for (const el of [$('cal-body'), $('cal-month'), $('cal-modes'), document.querySelector('.cal-nav')]) el.hidden = Boolean(html);
+  }
+  // The months to ask for. Each answer runs from a week before the month to the end of the next one.
+  function calNeeded() {
+    if (calMode === 'week') return [weekStart(calDay).slice(0, 7)];
+    if (calMode === 'agenda') return Array.from({ length: calPages }, (_, i) => addMonths(dayOf(Date.now()).slice(0, 7), i * 2));
+    return [calMonth];
+  }
+  // neighbouring answers overlap, so an event can be in both; two that are exactly alike in one answer are both shown
+  function calMerged() {
+    const seen = new Set(), out = [];
+    for (const m of calNeeded()) {
+      const count = {};
+      for (const e of calLoaded[m] || []) {
+        const k = [e.start, e.end, e.title].join('|'), id = `${k}#${(count[k] = (count[k] || 0) + 1)}`;
+        if (!seen.has(id)) { seen.add(id); out.push(e); }
+      }
+    }
+    return out.sort((a, b) => a.first.localeCompare(b.first) || b.allDay - a.allDay || new Date(a.start) - new Date(b.start));
+  }
   async function loadCalendar() {
-    const seq = ++calSeq; // a slow answer for a month you've already left is dropped
+    const seq = ++calSeq; // a slow answer for a view you've already left is dropped
     try {
-      const r = await api('/api/calendar?month=' + calMonth);
-      if (seq !== calSeq) return;
-      if (r.choose) return calMessage(calChooseHTML(r.choose));
-      calEvents = r.events.map((e) => {
-        const first = e.allDay ? e.start : dayOf(e.start);
-        const last = e.allDay ? addDays(e.end, -1) : dayOf(Math.max(new Date(e.start).getTime(), new Date(e.end).getTime() - 1));
-        return { ...e, first, last: last < first ? first : last };
-      }).sort((a, b) => a.first.localeCompare(b.first) || b.allDay - a.allDay || new Date(a.start) - new Date(b.start));
-      $('cal-name').textContent = r.name + (r.demo ? ' (demo)' : '');
-      calMessage(''); renderCalendar();
+      for (const m of calNeeded()) {
+        const r = await api('/api/calendar?month=' + m);
+        if (seq !== calSeq) return;
+        if (r.choose) return calMessage(calChooseHTML(r.choose));
+        calLoaded[m] = r.events.map((e) => {
+          const first = e.allDay ? e.start : dayOf(e.start);
+          const last = e.allDay ? addDays(e.end, -1) : dayOf(Math.max(new Date(e.start).getTime(), new Date(e.end).getTime() - 1));
+          return { ...e, first, last: last < first ? first : last };
+        });
+        $('cal-name').textContent = r.name + (r.demo ? ' (demo)' : '');
+        calMessage(''); renderCalendar();
+      }
     } catch (e) {
-      if (seq === calSeq && !calEvents) calMessage(`<b>The calendar didn't load</b><p>${esc(e.message)}</p>`);
+      if (seq === calSeq && !Object.keys(calLoaded).length) calMessage(`<b>The calendar didn't load</b><p>${esc(e.message)}</p>`);
     }
   }
   function calChooseHTML(list) {
@@ -1794,11 +1831,58 @@
     if (e.first === e.last) return `${fmtTime(e.start)} – ${fmtTime(e.end)}`;
     return day === e.first ? `From ${fmtTime(e.start)}` : day === e.last ? `Until ${fmtTime(e.end)}` : 'All day';
   };
+  // one day of a list: its name, then what's on
+  function calGroup(d, on) {
+    const today = dayOf(Date.now());
+    const name = d === today ? 'Today' : d === addDays(today, 1) ? 'Tomorrow' : fmtDay(d, { weekday: 'long' });
+    return `<div class="cal-group"><div class="cal-gh">${name} <span>${fmtDay(d, { day: 'numeric', month: 'long' })}</span></div>
+      ${on.map((e) => `<div class="cal-item${e.allDay ? ' solid' : ''}"><div class="cal-t">${esc(e.title)}</div>
+        <div class="cal-s">${calWhen(e, d)}${e.first !== e.last && d !== e.last ? ` · until ${fmtDay(e.last, { weekday: 'short', day: 'numeric', month: 'short' })}` : ''}${e.location ? ` · ${esc(e.location)}` : ''}</div></div>`).join('')
+        || '<div class="cal-none">Nothing planned</div>'}</div>`;
+  }
+  // the first day, then every day after it with something on; a long event is listed once
+  function calDays(events, from, end, max = Infinity) {
+    const rows = [];
+    for (let d = from; d < end && rows.length < max; d = addDays(d, 1)) {
+      const on = events.filter((e) => e.first <= d && e.last >= d && (d === from || e.first === d));
+      if (on.length || d === from) rows.push(calGroup(d, on));
+    }
+    return rows.join('');
+  }
   function renderCalendar() {
-    const today = dayOf(Date.now()), events = calEvents || [];
+    const events = calMerged(), need = calNeeded(), loading = '<div class="empty">Loading…</div>';
+    $('cal-body').className = 'cal-body ' + calMode;
+    for (const b of $('cal-modes').children) b.classList.toggle('active', b.dataset.calMode === calMode);
+    $('cal-prev').setAttribute('aria-label', calMode === 'week' ? 'Previous week' : 'Previous month');
+    $('cal-next').setAttribute('aria-label', calMode === 'week' ? 'Next week' : 'Next month');
+    for (const id of ['cal-today', 'cal-prev', 'cal-next']) $(id).hidden = calMode === 'agenda';
+    if (calMode === 'week') return renderCalWeek(events, calLoaded[need[0]] ? '' : loading);
+    if (calMode === 'agenda') {
+      $('cal-month').textContent = 'Coming up';
+      const end = addMonths(need[0], calPages * 2), waiting = need.some((m) => !calLoaded[m]);
+      $('cal-list').innerHTML = !calLoaded[need[0]] ? loading : calDays(events, dayOf(Date.now()), end + '-01')
+        + (waiting ? loading : `<button class="cal-later" data-cal-later>Show events after ${fmtDay(addMonths(end, -1) + '-15', { month: 'long', year: 'numeric' })}</button>`);
+      return;
+    }
+    renderCalMonth(events);
+    // the list: the day you picked, then the days after it that have something on
+    $('cal-list').innerHTML = calLoaded[calMonth] ? calDays(events, calDay, addDays(calMonth + '-01', 75), 15) : loading;
+  }
+  // seven columns, or on a phone seven days under each other
+  function renderCalWeek(events, loading) {
+    const today = dayOf(Date.now()), days = Array.from({ length: 7 }, (_, i) => addDays(weekStart(calDay), i));
+    const short = (d) => fmtDay(d, { day: 'numeric', month: 'short' });
+    $('cal-month').textContent = `${short(days[0])} – ${short(days[6])}`;
+    const on = (d) => events.filter((e) => e.first <= d && e.last >= d);
+    if (isPhone()) { $('cal-list').innerHTML = loading || days.map((d) => calGroup(d, on(d))).join(''); return; }
+    $('cal-week').innerHTML = days.map((d) => `<div class="cal-col${d === today ? ' today' : ''}"><div class="cal-gh">${fmtDay(d, { weekday: 'short' })} <span>${short(d)}</span></div>
+      ${on(d).map((e) => `<div class="cal-item${e.allDay || e.first !== e.last ? ' solid' : ''}"><div class="cal-s">${calWhen(e, d)}</div><div class="cal-t">${esc(e.title)}</div>${e.location ? `<div class="cal-s">${esc(e.location)}</div>` : ''}</div>`).join('') || loading}</div>`).join('');
+  }
+  function renderCalMonth(events) {
+    const today = dayOf(Date.now());
     const first = calMonth + '-01';
     $('cal-month').textContent = fmtDay(first, { month: isPhone() ? 'short' : 'long', year: 'numeric' });
-    const start = addDays(first, -((new Date(first + 'T12:00:00Z').getUTCDay() + 6) % 7)); // weeks start on Monday
+    const start = weekStart(first);
     const weeks = [];
     for (let d = start; d.slice(0, 7) <= calMonth; d = addDays(d, 7)) weeks.push(d);
     // how many event bars fit in a day (a phone shows dots instead)
@@ -1835,36 +1919,28 @@
           <span class="cal-dots">${'<i></i>'.repeat(Math.min(3, n))}</span></button>`;
       }).join('');
     }).join('');
-
-    // the list: the day you picked, then the days after it that have something on
-    if (!calEvents) { $('cal-list').innerHTML = '<div class="empty">Loading…</div>'; return; }
-    const end = addDays(first, 74), rows = [];
-    for (let d = calDay; d <= end && rows.length < 15; d = addDays(d, 1)) {
-      const on = events.filter((e) => e.first <= d && e.last >= d && (d === calDay || e.first === d)); // a long event is listed once
-      if (!on.length && d !== calDay) continue;
-      const name = d === today ? 'Today' : d === addDays(today, 1) ? 'Tomorrow' : fmtDay(d, { weekday: 'long' });
-      rows.push(`<div class="cal-group"><div class="cal-gh">${name} <span>${fmtDay(d, { day: 'numeric', month: 'long' })}</span></div>
-        ${on.map((e) => `<div class="cal-item${e.allDay ? ' solid' : ''}"><div class="cal-t">${esc(e.title)}</div>
-          <div class="cal-s">${calWhen(e, d)}${e.first !== e.last && d !== e.last ? ` · until ${fmtDay(e.last, { weekday: 'short', day: 'numeric', month: 'short' })}` : ''}${e.location ? ` · ${esc(e.location)}` : ''}</div></div>`).join('')
-          || '<div class="cal-none">Nothing planned</div>'}</div>`);
-    }
-    $('cal-list').innerHTML = rows.join('');
   }
-  function calGo(month, day) {
-    if (month !== calMonth) { calMonth = month; calEvents = null; }
-    calDay = day; $('cal-list').scrollTop = 0;
-    renderCalendar(); if (!calEvents) loadCalendar();
+  function calGo(day, month = day.slice(0, 7)) {
+    calMonth = month; calDay = day; $('cal-list').scrollTop = 0;
+    renderCalendar();
+    if (calNeeded().some((m) => !calLoaded[m])) loadCalendar();
   }
   function calStep(n) {
-    const d = new Date(calMonth + '-15T12:00:00Z'); d.setUTCMonth(d.getUTCMonth() + n);
-    const m = d.toISOString().slice(0, 7), today = dayOf(Date.now());
-    calGo(m, m === today.slice(0, 7) ? today : m + '-01');
+    if (calMode === 'week') return calGo(addDays(calDay, 7 * n));
+    const m = addMonths(calMonth, n), today = dayOf(Date.now());
+    calGo(m === today.slice(0, 7) ? today : m + '-01');
   }
+  $('cal-modes').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-cal-mode]'); if (!b) return;
+    calMode = b.dataset.calMode; localStorage.setItem('calendarMode', calMode);
+    calGo(calDay);
+  });
+  $('cal-list').addEventListener('click', (e) => { if (e.target.closest('[data-cal-later]')) { calPages++; renderCalendar(); loadCalendar(); } });
   $('cal-btn').addEventListener('click', openCalendar);
   $('cal-prev').addEventListener('click', () => calStep(-1));
   $('cal-next').addEventListener('click', () => calStep(1));
-  $('cal-today').addEventListener('click', () => { const t = dayOf(Date.now()); calGo(t.slice(0, 7), t); });
-  $('cal-grid').addEventListener('click', (e) => { const b = e.target.closest('[data-day]'); if (b) calGo(b.dataset.day.slice(0, 7), b.dataset.day); });
+  $('cal-today').addEventListener('click', () => calGo(dayOf(Date.now())));
+  $('cal-grid').addEventListener('click', (e) => { const b = e.target.closest('[data-day]'); if (b) calGo(b.dataset.day); });
   $('cal-msg').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-cal]'); if (!b) return;
     try {

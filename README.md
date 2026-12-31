@@ -21,7 +21,7 @@ A full-screen dashboard for a wall-mounted iPad, laid out for the **iPad Pro 12.
   - **Start buttons:** each one groups the speakers and starts a playlist through Music Assistant.
 - **Right, home controls**, grouped by room with Living room first. Tiles show their icon on top with the name and state below. This column also has the washing machine, whose tile turns green when the wash is done.
 - **Wi-Fi QR button** at the top right of the Home tile: guests scan it to join the Wi-Fi.
-- **Calendar button** next to it: your shared calendar, a month at a time, with what's coming up beside it.
+- **Calendar button** next to it: your shared calendar, as a month with what's coming up beside it, a week, or an agenda of everything ahead.
 - **Floor plan button** next to that: your home from above, with your lights and blinds where they are. Tap a room to switch all its lights, tap a light or blind to switch it (a group such as "Main blinds" is one button, as on the Home tiles), press and hold for brightness, colour and scenes. The button appears once there is a [floor plan](#how-things-work).
 - **Bottom of the Home tile:** any data errors.
 - **Three equal columns** on the iPad in landscape: clock, weather and ferries; music; home.
