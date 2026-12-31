@@ -432,6 +432,12 @@ async function homeState() {
       ...(t.entity.startsWith('cover.') && members(t).length > 1 ? { parts: members(t).map((e) => ({
         entity: e, name: states[e]?.attributes?.friendly_name || e, state: states[e]?.state ?? 'unavailable',
         position: states[e]?.attributes?.current_position ?? null })) } : {}),
+      // a group of lights: each one, for the floor plan
+      ...(t.entity.startsWith('light.') && members(t).length > 1 ? { lamps: members(t).map((e) => {
+        const a = states[e]?.attributes || {};
+        return { entity: e, name: a.friendly_name || e, state: states[e]?.state ?? 'unavailable',
+          attributes: { brightness: a.brightness, color_mode: a.color_mode, color_temp_kelvin: a.color_temp_kelvin, hs_color: a.hs_color } };
+      }) } : {}),
       // finished: the appliance's "complete" event (an event entity: its state is when it last fired)
       ...(readings(t) ? { readings: Object.fromEntries(Object.entries(readings(t)).map(([k, e]) => [k,
         HA_LIVE ? { state: states[e]?.state, unit: states[e]?.attributes?.unit_of_measurement }
@@ -920,6 +926,7 @@ async function coverPosition(entity, value) {
 }
 
 async function homeAction(entity, action, value, single = false) {
+  if (value?.single === true) single = true; // one lamp or blind of a group tile (the floor plan shows each)
   if (action === 'appliance') return applianceAction(entity, value);
   if (action === 'preset') {
     // purifier mode (auto, sleep, turbo...): only one of the fan's own preset modes
@@ -1179,6 +1186,46 @@ const sharePublic = () => share.map((it, i) => ({
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.json': 'application/json' };
 
 // ---------------------------------------------------------------- shared calendar
+// ---------------------------------------------------------------- floor plan
+// The home's rooms as shapes in centimetres, and where each light and blind sits. It's kept in floorplan.json
+// next to config.json (not in the code: it's a map of someone's home) and saved from the page's Arrange
+// button. The dashboard has no login, so what comes in is rebuilt from known keys and numbers in range.
+const FLOORPLAN_PATH = path.join(path.dirname(CONFIG_PATH), 'floorplan.json');
+function cleanPlan(p) {
+  const num = (v, hi) => { if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > hi) throw new Error('Floor plan: a number is missing or out of range'); return Math.round(v); };
+  const size = [num(p?.size?.[0], 10000), num(p?.size?.[1], 10000)];
+  if (Math.min(...size) < 100) throw new Error('Floor plan: size is too small');
+  const at = (a) => [num(a?.[0], size[0]), num(a?.[1], size[1])];
+  const list = (v, max) => { if (v == null) return []; if (!Array.isArray(v) || v.length > max) throw new Error('Floor plan: too many parts'); return v; };
+  const text = (v) => String(v ?? '').slice(0, 40);
+  const line = (l) => [...at(l), ...at(l?.slice?.(2))];
+  const isId = (e) => /^[a-z_]+\.[a-z0-9_]+$/.test(e);
+  const items = Object.entries(p.items || {}).filter(([e]) => isId(e));
+  if (items.length > 100) throw new Error('Floor plan: too many devices');
+  const rooms = list(p.rooms, 40).map((r) => {
+    if (!Array.isArray(r?.points) || r.points.length < 3) throw new Error('Floor plan: a room needs at least 3 corners');
+    return { name: text(r.name), ...(r.room ? { room: text(r.room) } : {}), ...(r.label ? { label: at(r.label) } : {}),
+      ...(r.outside ? { outside: true } : {}), points: list(r.points, 40).map(at) };
+  });
+  if (!rooms.length) throw new Error('Floor plan: no rooms');
+  return { size, rooms, windows: list(p.windows, 60).map(line), doors: list(p.doors, 60).map(line),
+    fixtures: list(p.fixtures, 60).map((f) => [...at(f), num(f[2], size[0]), num(f[3], size[1])]),
+    // null: taken off the plan by hand, so it isn't put back in its room by itself
+    items: Object.fromEntries(items.map(([e, v]) => [e, v === null ? null : at(v)])) };
+}
+let floorplan = (() => {
+  const read = (f) => { try { return cleanPlan(JSON.parse(fs.readFileSync(f, 'utf8'))); } catch (e) { if (e.code !== 'ENOENT') console.error(f + ':', e.message); return null; } };
+  return read(FLOORPLAN_PATH) || (HA_LIVE ? null : read(path.join(ROOT, 'floorplan.example.json')));
+})();
+async function saveFloorplan(p) {
+  const plan = cleanPlan(p);
+  if (HA_LIVE) { // written beside it first, so a power cut can't leave half a file
+    await fs.promises.writeFile(FLOORPLAN_PATH + '.new', JSON.stringify(plan));
+    await fs.promises.rename(FLOORPLAN_PATH + '.new', FLOORPLAN_PATH);
+  }
+  floorplan = plan;
+}
+
 // Read through Home Assistant (Remote Calendar or Google Calendar integration). Which one to show is
 // "calendar": { "entity": "calendar.…" } in config.json, or picked once on the dashboard and kept in
 // calendar.json. The dashboard has no login, so only that calendar can be read, and once it's picked
@@ -1446,6 +1493,11 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/calendar/choose' && req.method === 'POST') {
       await chooseCalendar(String((await readBody(req)).entity));
       return send(res, 200, { ok: true });
+    }
+    if (url.pathname === '/api/floorplan' && req.method === 'GET') return send(res, 200, { plan: floorplan });
+    if (url.pathname === '/api/floorplan' && req.method === 'POST') {
+      await saveFloorplan(await readBody(req));
+      return send(res, 200, { plan: floorplan });
     }
     if (url.pathname === '/api/art') return albumArt(url.searchParams.get('entity'), res);
     if (url.pathname === '/api/printer/camera') return printerCamera(url.searchParams.get('entity'), res);
