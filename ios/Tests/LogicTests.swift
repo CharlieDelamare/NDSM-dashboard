@@ -175,6 +175,14 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(plan.removed, ["light.a", "light.b"])
     }
 
+    func testLowFilamentSaysWhichSpool() throws {
+        func detail(_ slot: String) throws -> String? {
+            Appliance(Tile(j: try json(#"{"entity":"sensor.p","kind":"appliance","state":"running","printer":{"errors":[],"low":{"type":"PLA","remain":8,"slot":\#(slot)}}}"#))).warningDetail
+        }
+        XCTAssertEqual(try detail("2"), "8% left in slot 2")
+        XCTAssertEqual(try detail(#""External""#), "8% left")
+    }
+
     func testBuiltInAddressesComeAfterTypedOnes() {
         XCTAssertEqual(Settings.join([], builtIn: "home.example.ts.net 192.168.1.10"), ["https://home.example.ts.net", "http://192.168.1.10:8080"])
         XCTAssertEqual(Settings.join(["http://192.168.1.10:8080"], builtIn: "home.example.ts.net, 192.168.1.10"), ["http://192.168.1.10:8080", "https://home.example.ts.net"])

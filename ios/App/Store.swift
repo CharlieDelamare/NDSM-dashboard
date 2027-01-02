@@ -385,7 +385,9 @@ final class Store {
                 }
                 if let w = a.warning { top.append(Alert(level: .warning, symbol: t.symbol, title: "\(t.name): \(w.lowercased())", sub: a.warningDetail ?? "")) }
                 if a.isRunning {
-                    let sub = a.end.map { "\(Fmt.minutesLeft(until: $0, from: now)) · ready \(Fmt.time($0))" } ?? a.label
+                    let time = a.end.map { "\(Fmt.minutesLeft(until: $0, from: now)) · ready \(Fmt.time($0))" }
+                    let doing = t.state == "pause" ? "Paused" : t.j["stateLabels"][t.state].text ?? Fmt.sentence(t.state)
+                    let sub = time.map { doing == "Running" ? $0 : "\(doing) · \($0)" } ?? a.label
                     running.append(Alert(level: .info, symbol: t.symbol, title: t.name, sub: sub, fraction: a.fraction))
                 }
             }

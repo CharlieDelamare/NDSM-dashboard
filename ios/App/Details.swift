@@ -107,6 +107,11 @@ private struct LightView: View {
                 BarSlider(value: ((tile.kelvin ?? 2700) - low) / max(1, high - low), gradient: whites, label: "White") { v, _ in
                     set(["color_temp_kelvin": .number((low + v * (high - low)).rounded())])
                 }
+                Flow {
+                    ForEach([("Warm", 2700.0), ("Daylight", 5000.0)], id: \.0) { name, k in
+                        Chip(name, isOn: tile.isOn && tile.kelvin.map { abs($0 - k) < 100 } == true) { set(["color_temp_kelvin": .number(min(high, max(low, k)))]) }
+                    }
+                }
             }
             if tile.canColour {
                 SectionTitle("Colour")
@@ -369,6 +374,8 @@ private struct PrinterView: View {
         return VStack(spacing: 5) {
             Circle().fill(Color(css: s["color"].string) ?? .clear).overlay { Circle().strokeBorder(C.text.opacity(0.25)) }.frame(width: 30, height: 30)
             Text(empty ? "Empty" : s["type"].text ?? "").font(.caption.weight(.semibold))
+            if !empty, let name = s["name"].text { Text(name).font(.caption2).foregroundStyle(C.muted).lineLimit(2).multilineTextAlignment(.center) }
+            if !empty, let left { Progress(value: left / 100).padding(.horizontal, 8) }
             Text(left.map { "\(Int($0))%" } ?? "–").font(.caption2).foregroundStyle(C.muted).opacity(empty ? 0 : 1)
         }
         .padding(.vertical, 10).frame(maxWidth: .infinity).background(C.tile, in: RoundedRectangle(cornerRadius: 14))
@@ -393,20 +400,37 @@ private struct CameraView: View {
         }
         .aspectRatio(16 / 9, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 16))
         .task {
-            if let j = try? await API.get("/api/printer/stream?entity=" + API.query(entity)), let url = API.url(j["url"].string) {
-                let item = AVPlayerItem(url: url), p = AVPlayer(playerItem: item)
-                p.isMuted = true
-                p.play()
-                for _ in 0..<30 where item.status == .unknown && !Task.isCancelled { try? await Task.sleep(for: .seconds(0.5)) }
-                if item.status == .readyToPlay, !Task.isCancelled { player = p }
+            // a dropped video gets one fresh start
+            for _ in 0..<2 {
+                guard let p = await video() else { break }
+                player = p
+                var stuck = 0
+                while !Task.isCancelled, p.currentItem?.status != .failed, stuck < 5 {
+                    try? await Task.sleep(for: .seconds(3))
+                    stuck = p.timeControlStatus == .waitingToPlayAtSpecifiedRate ? stuck + 1 : 0
+                }
+                p.pause()
+                player = nil
+                still = Date()
             }
             // no video: a new still every minute
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(60))
-                if player == nil { still = Date() }
+                still = Date()
             }
         }
         .onDisappear { player?.pause(); player = nil }
+    }
+
+    private func video() async -> AVPlayer? {
+        guard let j = try? await API.get("/api/printer/stream?entity=" + API.query(entity)), let url = API.url(j["url"].string) else { return nil }
+        let item = AVPlayerItem(url: url), p = AVPlayer(playerItem: item)
+        p.isMuted = true
+        p.play()
+        for _ in 0..<30 where item.status == .unknown && !Task.isCancelled { try? await Task.sleep(for: .seconds(0.5)) }
+        if item.status == .readyToPlay, !Task.isCancelled { return p }
+        p.pause()
+        return nil
     }
 }
 
@@ -453,7 +477,10 @@ private struct GuideView: View {
         Window("Switches", subtitle: "What each button does") {
             ForEach(Array(store.config["switchGuide"].list.enumerated()), id: \.offset) { _, sw in
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(sw["name"].text ?? "").font(.headline)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(sw["name"].text ?? "").font(.headline)
+                        if let room = sw["room"].text { Text(room).font(.subheadline).foregroundStyle(C.muted) }
+                    }
                     ForEach(Array(sw["buttons"].list.enumerated()), id: \.offset) { _, b in
                         HStack(alignment: .top) {
                             Text(b["button"].text ?? "").fontWeight(.semibold).foregroundStyle(C.emerald).frame(width: 80, alignment: .leading)

@@ -224,7 +224,8 @@ struct Appliance: Equatable {
             if let e = p["errors"].strings.first { warning = "Needs attention"; warningDetail = e }
             else if !p["low"].isNull {
                 warning = "\(p["low"]["type"].text ?? "Filament") running low"
-                warningDetail = "\(p["low"]["remain"].text ?? "?")% left"
+                let slot = p["low"]["slot"].text.flatMap { $0 == "External" ? nil : " in slot \($0)" } ?? ""
+                warningDetail = "\(p["low"]["remain"].text ?? "?")% left" + slot
             }
         }
     }
