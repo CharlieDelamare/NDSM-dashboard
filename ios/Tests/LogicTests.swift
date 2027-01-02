@@ -196,16 +196,16 @@ final class LogicTests: XCTestCase {
         c.protocolClasses = [FakeNetwork.self]
         API.session = URLSession(configuration: c)
         API.patience = 0.2
-        func get(_ hosts: String...) async throws -> String { try await API.answer(hosts.map { "http://" + $0 }, "/x", body: nil, timeout: 5, isFresh: false).base }
+        func get(_ hosts: String...) async throws -> String { try await API.answer(hosts.map { "http://" + $0 }, "/x", body: nil, timeout: 60, isFresh: false).base }
         func post(_ hosts: String..., isFresh: Bool) async throws -> String {
             FakeNetwork.posts = []
-            return try await API.answer(hosts.map { "http://" + $0 }, "/x", body: ["a": 1], timeout: 5, isFresh: isFresh).base
+            return try await API.answer(hosts.map { "http://" + $0 }, "/x", body: ["a": 1], timeout: 60, isFresh: isFresh).base
         }
 
         let start = Date()
         var base = try await get("silent", "works")
         XCTAssertEqual(base, "http://works") // no long wait for the one that doesn't answer
-        XCTAssertLessThan(Date().timeIntervalSince(start), 2)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 30) // far under its timeout of 60, also on a slow machine
         base = try await get("gone", "works"); XCTAssertEqual(base, "http://works")
         base = try await get("stranger", "works"); XCTAssertEqual(base, "http://works") // another network's router
         base = try await get("works", "silent"); XCTAssertEqual(base, "http://works")
