@@ -41,8 +41,8 @@ struct SettingsView: View {
     private var fields: some View {
         VStack(alignment: .leading, spacing: 12) {
             field("Dashboard address", "name.tailnet.ts.net or 192.168.1.10", $first)
-            field("Second address, if the first doesn't answer (optional)", "192.168.1.10", $second)
-            Text("Use the Tailscale address on your phone, so it works away from home too. Tailscale has to be on.").font(.footnote).foregroundStyle(C.muted)
+            field("Second address (optional)", "192.168.1.10", $second)
+            Text("Fill in the Tailscale address and the one at home, and the app and its widgets use whichever answers. Away from home, Tailscale has to be on.").font(.footnote).foregroundStyle(C.muted)
             Button { Task { await save() } } label: {
                 HStack { if isTesting { ProgressView() }; Text(isTesting ? "Connecting…" : "Connect") }
                     .font(.headline).foregroundStyle(C.bg).frame(maxWidth: .infinity, minHeight: 50).background(C.emerald, in: RoundedRectangle(cornerRadius: 16))
@@ -62,16 +62,16 @@ struct SettingsView: View {
     private func save() async {
         isTesting = true
         defer { isTesting = false }
-        let before = Settings.addresses
-        Settings.addresses = [first, second]
         do {
-            let j = try await API.get("/api/config")
+            let j = try await API.check([first, second].compactMap(Settings.normalize))
             guard !j["build"].isNull else { throw DashboardError(message: "Something answered there, but it isn't the dashboard") }
+            let good = Settings.lastGood
+            Settings.addresses = [first, second]
+            Settings.lastGood = good
             result = (true, "Connected")
             store.restart()
             WidgetCenter.shared.reloadAllTimelines()
         } catch {
-            Settings.addresses = before // keep what worked
             result = (false, error.localizedDescription)
         }
     }

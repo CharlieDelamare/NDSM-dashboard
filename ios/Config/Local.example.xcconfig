@@ -3,5 +3,6 @@
 BUNDLE_ID = com.yourname.ndsm
 // Xcode > Settings > Accounts, or developer.apple.com > Membership (10 characters):
 DEVELOPMENT_TEAM = ABCDE12345
-// The dashboard's address, without http://, so you don't have to type it on each device (optional):
-DEFAULT_SERVER = name.tailnet.ts.net
+// The dashboard's addresses, without http://, so you don't have to type them on each device (optional).
+// With the Tailscale one and the one at home, the app uses whichever answers:
+DEFAULT_SERVER = name.tailnet.ts.net 192.168.1.10

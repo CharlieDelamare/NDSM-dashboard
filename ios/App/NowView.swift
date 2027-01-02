@@ -149,7 +149,10 @@ struct FerryPanel: View {
             ForEach(shown?.alerts ?? [], id: \.self) { a in
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: a.isWarning ? "exclamationmark.triangle" : "info.circle")
-                    Text(a.text).fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(a.text).fixedSize(horizontal: false, vertical: true)
+                        if let s = a.source { Text("\(s) service message").opacity(0.7) }
+                    }
                 }
                 .font(.footnote).foregroundStyle(a.isWarning ? C.ochre : C.blue).padding(12).frame(maxWidth: .infinity, alignment: .leading)
                 .background((a.isWarning ? C.ochre : C.blue).opacity(0.12), in: RoundedRectangle(cornerRadius: 12))

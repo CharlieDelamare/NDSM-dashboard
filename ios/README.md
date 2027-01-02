@@ -20,7 +20,7 @@ Needs iOS or iPadOS 17 and Xcode 16 or later.
 
 With a paid developer account the app runs for a year before it needs a new build. To install without a cable, use TestFlight (each build lasts 90 days).
 
-**Address:** the Tailscale address works at home and away as long as Tailscale is on (its VPN On Demand setting keeps it on). An iPad that never leaves home can use the Pi's own address instead, e.g. `192.168.1.10`. The app also takes a second address to try when the first doesn't answer.
+**Address:** give it two, the Tailscale address and the Pi's own (e.g. `192.168.1.10`), in `Local.xcconfig` or in the app's Settings. The app and its widgets use whichever answers: at home that works without Tailscale, away from home Tailscale has to be on (its VPN On Demand setting keeps it on). iOS asks once whether the app may use the local network.
 
 ## How it's put together
 

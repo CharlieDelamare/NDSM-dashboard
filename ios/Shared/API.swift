@@ -7,18 +7,23 @@ enum Settings {
         return UserDefaults(suiteName: group) ?? .standard
     }()
 
-    /// Where the dashboard is. The first is tried first; the others are fallbacks.
+    /// Where the dashboard is: what was typed in, then what the build came with (the Tailscale address and the
+    /// one at home). Whichever answers is used.
     static var addresses: [String] {
         get {
             // `-server http://…` on the command line, for the screenshots
             if let s = UserDefaults.standard.string(forKey: "server"), let a = normalize(s) { return [a] }
-            if let saved = store.stringArray(forKey: "addresses"), !saved.isEmpty { return saved }
-            return [normalize(Bundle.main.object(forInfoDictionaryKey: "DefaultServer") as? String ?? "")].compactMap { $0 }
+            return join(store.stringArray(forKey: "addresses") ?? [], builtIn: Bundle.main.object(forInfoDictionaryKey: "DefaultServer") as? String ?? "")
         }
         set {
             store.set(newValue.compactMap(normalize), forKey: "addresses")
             store.removeObject(forKey: "lastGood")
         }
+    }
+
+    static func join(_ saved: [String], builtIn: String) -> [String] {
+        let own = builtIn.split(whereSeparator: { $0 == "," || $0.isWhitespace }).compactMap { normalize(String($0)) }
+        return (saved + own).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
 
     static var lastGood: String? {
@@ -68,21 +73,26 @@ enum Settings {
 
 struct DashboardError: LocalizedError, Equatable {
     var message: String
-    /// No answer at all: Tailscale is off, or this isn't the home Wi-Fi.
+    /// No answer at all: not on the home Wi-Fi, and Tailscale is off.
     var unreachable = false
     var errorDescription: String? { message }
 
     static let notSetUp = DashboardError(message: "Add the dashboard's address in Settings", unreachable: true)
-    static let noAnswer = DashboardError(message: "Can't reach the dashboard. Is Tailscale on?", unreachable: true)
+    static let noAnswer = DashboardError(message: "Can't reach the dashboard. Away from home, Tailscale has to be on.", unreachable: true)
 }
 
 enum API {
-    private static let session: URLSession = {
+    static var session: URLSession = {
         let c = URLSessionConfiguration.default
         c.requestCachePolicy = .reloadIgnoringLocalCacheData
         c.waitsForConnectivity = false
         return URLSession(configuration: c)
     }()
+
+    /// How long an address gets before the next one is tried alongside it.
+    static var patience: TimeInterval = 1
+    /// When the address in `Settings.lastGood` last answered.
+    private static var lastAnswer = Date.distantPast
 
     static func get(_ path: String, timeout: TimeInterval = 15) async throws -> JSON {
         try await request(path, body: nil, timeout: timeout)
@@ -96,35 +106,89 @@ enum API {
         try await post("/api/home/action", ["entity": entity.map(JSON.string) ?? JSON.null, "action": .string(action), "value": value])
     }
 
+    /// Asks these addresses only, for checking what's typed in Settings.
+    static func check(_ bases: [String]) async throws -> JSON {
+        let (base, json) = try await race(bases, "/api/config", timeout: 10)
+        Settings.lastGood = base
+        return json
+    }
+
     private static func request(_ path: String, body: JSON?, timeout: TimeInterval) async throws -> JSON {
         let bases = Settings.ordered
         guard !bases.isEmpty else { throw DashboardError.notSetUp }
-        for (i, base) in bases.enumerated() {
-            guard let url = URL(string: base + path) else { continue }
-            // with another address to try, don't wait long for this one
-            let wait = body == nil && i < bases.count - 1 ? min(timeout, 6) : timeout
-            var r = URLRequest(url: url, timeoutInterval: wait)
-            if let body {
-                r.httpMethod = "POST"
-                r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                r.httpBody = try JSONEncoder().encode(body)
-            }
-            do {
-                let (data, response) = try await session.data(for: r)
-                let json = try? JSONDecoder().decode(JSON.self, from: data)
-                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-                guard (200..<300).contains(code), let json else {
-                    throw DashboardError(message: json?["error"].text ?? "The dashboard answered with an error (\(code))")
-                }
-                Settings.lastGood = base
-                return json
-            } catch let e as URLError {
-                if e.code == .cancelled { throw CancellationError() }
-                // A command that may have arrived is never sent again: a second "toggle" would undo the first.
-                if body != nil && !neverArrived(e) { throw DashboardError.noAnswer }
-            }
+        let (base, json) = try await answer(bases, path, body: body, timeout: timeout, isFresh: Date().timeIntervalSince(lastAnswer) < 20)
+        Settings.lastGood = base
+        lastAnswer = Date()
+        return json
+    }
+
+    /// Questions go to whichever address answers first. A command goes to one address only, and is never repeated
+    /// once it may have arrived: a second "toggle" would undo the first. So unless the first address answered
+    /// just now (`isFresh`), a harmless question finds out which one to use.
+    static func answer(_ bases: [String], _ path: String, body: JSON?, timeout: TimeInterval, isFresh: Bool) async throws -> (base: String, json: JSON) {
+        guard let body else { return try await race(bases, path, timeout: timeout) }
+        if isFresh || bases.count == 1 {
+            do { return (bases[0], try await send(bases[0], path, body: body, timeout: timeout)) }
+            catch let e as URLError where bases.count > 1 && neverArrived(e) {} // the network just changed
+            catch let e as URLError { throw e.code == .cancelled ? CancellationError() : DashboardError.noAnswer }
         }
-        throw DashboardError.noAnswer
+        let base = try await race(bases, "/api/build", timeout: 10).base
+        do { return (base, try await send(base, path, body: body, timeout: timeout)) }
+        catch let e as URLError { throw e.code == .cancelled ? CancellationError() : DashboardError.noAnswer }
+    }
+
+    /// The first address gets a head start; the next joins in when it's slow, or at once when it fails.
+    static func race(_ bases: [String], _ path: String, timeout: TimeInterval) async throws -> (base: String, json: JSON) {
+        enum Event { case answered(String, JSON), failed(Error), waited }
+        return try await withThrowingTaskGroup(of: Event.self) { group in
+            var next = 0, running = 0, problem: Error = DashboardError.noAnswer
+            func start() {
+                guard next < bases.count else { return }
+                let base = bases[next]
+                next += 1; running += 1
+                group.addTask {
+                    do { return .answered(base, try await send(base, path, body: nil, timeout: timeout)) } catch { return .failed(error) }
+                }
+                if next < bases.count {
+                    group.addTask { try? await Task.sleep(for: .seconds(patience)); return .waited }
+                }
+            }
+            start()
+            while let event = try await group.next() {
+                switch event {
+                case .answered(let base, let json):
+                    group.cancelAll()
+                    return (base, json)
+                case .failed(let e):
+                    if Task.isCancelled || (e as? URLError)?.code == .cancelled { throw CancellationError() }
+                    running -= 1
+                    if let d = e as? DashboardError {
+                        guard d.unreachable else { throw d } // the dashboard itself says no: asking elsewhere won't help
+                        problem = d
+                    }
+                    start()
+                    if running == 0 { throw problem }
+                case .waited: start()
+                }
+            }
+            throw problem
+        }
+    }
+
+    private static func send(_ base: String, _ path: String, body: JSON?, timeout: TimeInterval) async throws -> JSON {
+        guard let url = URL(string: base + path) else { throw URLError(.badURL) }
+        var r = URLRequest(url: url, timeoutInterval: timeout)
+        if let body {
+            r.httpMethod = "POST"
+            r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            r.httpBody = try JSONEncoder().encode(body)
+        }
+        let (data, response) = try await session.data(for: r)
+        let json = try? JSONDecoder().decode(JSON.self, from: data), code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        // not JSON: something else lives at this address on this network, or the dashboard is restarting
+        guard let json else { throw DashboardError(message: "The dashboard answered with an error (\(code))", unreachable: true) }
+        guard (200..<300).contains(code) else { throw DashboardError(message: json["error"].text ?? "The dashboard answered with an error (\(code))") }
+        return json
     }
 
     private static func neverArrived(_ e: URLError) -> Bool {

@@ -53,6 +53,7 @@ struct SaverView: View {
             let rain = w.rainSummary(now)
             column("Outside") {
                 HStack { Image(systemName: Weather.sky(w.code, isDay: w.isDay).symbol).foregroundStyle(C.emerald); Text(Fmt.degrees(w.temp)) }.font(.serif(40))
+                if let low = w.min, let high = w.max { Text("\(Int(low.rounded()))–\(Fmt.degrees(high)) today").foregroundStyle(C.muted) }
                 Text(rain.text).foregroundStyle(rain.isWet ? C.blue : C.muted)
                 if let s = w.sunset, s > now, s.timeIntervalSince(now) <= 3600 { Label("Sunset \(Fmt.time(s))", systemImage: "sunset").foregroundStyle(C.ochre) }
             }
@@ -79,7 +80,7 @@ struct SaverView: View {
             column("Playing") {
                 ForEach(playing, id: \.[0].entity) { g in
                     HStack(spacing: 14) {
-                        Artwork(path: g[0].art, size: 60).opacity(0.7)
+                        Artwork(path: g.lazy.compactMap(\.art).first, size: 60).opacity(0.7)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(g[0].title ?? "").font(.headline)
                             Text(g[0].artist ?? "").foregroundStyle(C.muted)
