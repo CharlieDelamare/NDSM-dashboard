@@ -26,6 +26,8 @@
 	<string>$(APP_GROUP)</string>
 	<key>DefaultServer</key>
 	<string>$(DEFAULT_SERVER)</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>To reach the dashboard on your home network without Tailscale.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

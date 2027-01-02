@@ -174,4 +174,66 @@ final class LogicTests: XCTestCase {
         plan.move("light.a", to: nil)
         XCTAssertEqual(plan.removed, ["light.a", "light.b"])
     }
+
+    func testBuiltInAddressesComeAfterTypedOnes() {
+        XCTAssertEqual(Settings.join([], builtIn: "home.example.ts.net 192.168.1.10"), ["https://home.example.ts.net", "http://192.168.1.10:8080"])
+        XCTAssertEqual(Settings.join(["http://192.168.1.10:8080"], builtIn: "home.example.ts.net, 192.168.1.10"), ["http://192.168.1.10:8080", "https://home.example.ts.net"])
+        XCTAssertEqual(Settings.join([], builtIn: ""), [])
+    }
+
+    func testWhicheverAddressAnswersIsUsed() async throws {
+        let before = (API.session, API.patience)
+        defer { (API.session, API.patience) = before }
+        let c = URLSessionConfiguration.ephemeral
+        c.protocolClasses = [FakeNetwork.self]
+        API.session = URLSession(configuration: c)
+        API.patience = 0.2
+        func get(_ hosts: String...) async throws -> String { try await API.answer(hosts.map { "http://" + $0 }, "/x", body: nil, timeout: 5, isFresh: false).base }
+        func post(_ hosts: String..., isFresh: Bool) async throws -> String {
+            FakeNetwork.posts = []
+            return try await API.answer(hosts.map { "http://" + $0 }, "/x", body: ["a": 1], timeout: 5, isFresh: isFresh).base
+        }
+
+        let start = Date()
+        var base = try await get("silent", "works")
+        XCTAssertEqual(base, "http://works") // no long wait for the one that doesn't answer
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2)
+        base = try await get("gone", "works"); XCTAssertEqual(base, "http://works")
+        base = try await get("stranger", "works"); XCTAssertEqual(base, "http://works") // another network's router
+        base = try await get("works", "silent"); XCTAssertEqual(base, "http://works")
+        do { _ = try await get("gone", "gone"); XCTFail("nothing answers") } catch { XCTAssertEqual(error as? DashboardError, .noAnswer) }
+        do { _ = try await get("refuses", "works"); XCTFail("the dashboard said no") } catch { XCTAssertEqual((error as? DashboardError)?.message, "No") }
+
+        // a command arrives once, wherever it goes
+        base = try await post("silent", "works", isFresh: false)
+        XCTAssertEqual(base, "http://works"); XCTAssertEqual(FakeNetwork.posts, ["works"])
+        base = try await post("gone", "works", isFresh: true)
+        XCTAssertEqual(base, "http://works"); XCTAssertEqual(FakeNetwork.posts.filter { $0 != "gone" }, ["works"])
+        do { _ = try await post("drops", "works", isFresh: true); XCTFail("it may have arrived") } catch { XCTAssertEqual(FakeNetwork.posts, ["drops"]) }
+    }
+}
+
+/// Answers by host name, without a network.
+private final class FakeNetwork: URLProtocol {
+    static var posts: [String] = []
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let host = request.url?.host ?? ""
+        if request.httpMethod == "POST" { Self.posts.append(host) }
+        switch host {
+        case "silent": break
+        case "gone": client?.urlProtocol(self, didFailWithError: URLError(.cannotFindHost))
+        case "drops": client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+        case "stranger": reply(404, "<html>router</html>")
+        case "refuses": reply(500, #"{"error":"No"}"#)
+        default: reply(200, #"{"build":"1"}"#)
+        }
+    }
+    private func reply(_ code: Int, _ text: String) {
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(text.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
 }

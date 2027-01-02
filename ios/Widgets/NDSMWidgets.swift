@@ -28,7 +28,7 @@ struct RoomWidget: Widget {
         func snapshot(for i: PickRoomIntent, in context: Context) async -> Entry { await entry(i) }
         func timeline(for i: PickRoomIntent, in context: Context) async -> Timeline<Entry> {
             let e = await entry(i)
-            // a failed load is tried again sooner: Tailscale may just be waking up
+            // a failed load is tried again sooner: Tailscale or the Wi-Fi may just be waking up
             return Timeline(entries: [e], policy: .after(.now.addingTimeInterval(e.home == nil ? 300 : 900)))
         }
         private func entry(_ i: PickRoomIntent) async -> Entry {
@@ -145,7 +145,7 @@ struct NowWidget: Widget {
 }
 
 private func note(_ error: Error) -> String {
-    (error as? DashboardError).map { $0 == .notSetUp ? "Open the app to set it up" : $0.unreachable ? "Tailscale not enabled" : $0.message } ?? "Can't reach home"
+    (error as? DashboardError).map { $0 == .notSetUp ? "Open the app to set it up" : $0 == .noAnswer ? "Not at home? Turn on Tailscale" : $0.message } ?? "Can't reach home"
 }
 
 /// Hands a view the size it's drawn at, on the dashboard's dark green.
